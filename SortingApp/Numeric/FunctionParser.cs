@@ -137,11 +137,9 @@ namespace SortingApp.Numeric
         return x;
       }
 
-      // Константы
-      if (MatchWord("pi")) return System.Math.PI;
-      if (c == 'e' && !MatchWord("exp")) { _pos++; return System.Math.E; }
-
-      // Функции
+      // Константы и функции.
+      // Важно: функции проверяются раньше константы e, иначе exp(x)
+      // ошибочно разбирается как e * xp(x).
       if (MatchWord("sin")) return ParseFuncArg(x, System.Math.Sin);
       if (MatchWord("cos")) return ParseFuncArg(x, System.Math.Cos);
       if (MatchWord("tan")) return ParseFuncArg(x, System.Math.Tan);
@@ -149,6 +147,9 @@ namespace SortingApp.Numeric
       if (MatchWord("log")) return ParseFuncArg(x, System.Math.Log);
       if (MatchWord("sqrt")) return ParseFuncArg(x, System.Math.Sqrt);
       if (MatchWord("abs")) return ParseFuncArg(x, System.Math.Abs);
+
+      if (MatchWord("pi")) return System.Math.PI;
+      if (c == 'e') { _pos++; return System.Math.E; }
 
       // Число
       if (char.IsDigit(c) || c == '.')

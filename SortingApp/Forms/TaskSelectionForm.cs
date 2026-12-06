@@ -15,7 +15,8 @@ namespace SortingApp.Forms
     {
       Text = "Выбор задачи";
       Width = 700;
-      Height = 900;
+      Height = 1000;
+      AutoScroll = true;
       StartPosition = FormStartPosition.CenterScreen;
       FormBorderStyle = FormBorderStyle.FixedDialog;
       MaximizeBox = false;
@@ -29,7 +30,7 @@ namespace SortingApp.Forms
         Text = "ВЫБЕРИТЕ ЗАДАЧУ",
         Left = 0,
         Top = 30,
-        Width = ClientSize.Width,
+        Width = ClientSize.Width - 30,
         Height = 40,
         TextAlign = ContentAlignment.MiddleCenter,
         Font = new Font("Segoe UI", 16, FontStyle.Bold),
@@ -42,7 +43,7 @@ namespace SortingApp.Forms
         Text = "Практическая работа — численные методы и алгоритмы",
         Left = 0,
         Top = 70,
-        Width = ClientSize.Width,
+        Width = ClientSize.Width - 30,
         Height = 25,
         TextAlign = ContentAlignment.MiddleCenter,
         Font = new Font("Segoe UI", 10, FontStyle.Italic),
@@ -61,7 +62,7 @@ namespace SortingApp.Forms
           "• Визуализация и анимация\n" +
           "• Замер времени",
           Color.FromArgb(70, 130, 200),
-          130,
+          105,
           (s, e) => OpenTask(new MainForm()));
 
       Controls.Add(card1);
@@ -77,7 +78,7 @@ namespace SortingApp.Forms
           "• Пошаговый просмотр\n" +
           "• Проверка унимодальности",
           Color.FromArgb(70, 180, 120),
-          300,
+          275,
           (s, e) => OpenTask(new MinimizationForm()));
 
       Controls.Add(card2);
@@ -92,7 +93,7 @@ namespace SortingApp.Forms
           "• Поиск корней функции\n" +
           "• Красивый график с осями",
           Color.FromArgb(200, 140, 50),
-          470,
+          445,
           (s, e) => OpenTask(new GoldenSectionForm()));
 
       Controls.Add(card3);
@@ -107,18 +108,48 @@ namespace SortingApp.Forms
           "• Численное дифференцирование\n" +
           "• Пошаговый просмотр",
           Color.FromArgb(150, 60, 180),
-          630, // ← Отступ сверху (чтобы не налезало на 3-ю)
+          615,
           (s, e) => OpenTask(new NewtonForm()));
 
       Controls.Add(card4);
+
+      // Карточка 5 — Определённый интеграл
+      var card5 = CreateTaskCard(
+          "🧮 Задача 5: Определённый интеграл",
+          "Численное интегрирование функции f(x)\n" +
+          "на отрезке [a, b] с заданной точностью ε\n\n" +
+          "• Прямоугольники, трапеции, Симпсон\n" +
+          "• Автоподбор числа разбиений n\n" +
+          "• График и визуализация разбиений\n" +
+          "• История неоптимальных разбиений",
+          Color.FromArgb(190, 70, 90),
+          785,
+          (s, e) => OpenTask(new IntegralForm()));
+
+      Controls.Add(card5);
+
+      // Карточка 6 — Метод наименьших квадратов
+      var card6 = CreateTaskCard(
+          "📈 Задача 6: Метод наименьших квадратов",
+          "Аппроксимация табличных данных\n" +
+          "линейной и квадратичной моделями\n\n" +
+          "• Линейная (n=1) и квадратичная (n=2)\n" +
+          "• Загрузка из Excel и Google Sheets\n" +
+          "• Генерация точек с шумом\n" +
+          "• График, коэффициенты и SSE",
+          Color.FromArgb(60, 140, 160),
+          955,
+          (s, e) => OpenTask(new LeastSquaresForm()));
+
+      Controls.Add(card6);
 
       // Нижняя подпись
       var lblFooter = new Label
       {
         Text = "© 2026 · WinForms · C# · Численные методы",
         Left = 0,
-        Top = ClientSize.Height - 30,
-        Width = ClientSize.Width,
+        Top = 1130,
+        Width = ClientSize.Width - 30,
         Height = 25,
         TextAlign = ContentAlignment.MiddleCenter,
         Font = new Font("Segoe UI", 8),
@@ -135,7 +166,7 @@ namespace SortingApp.Forms
         Left = 40,
         Top = top,
         Width = ClientSize.Width - 100,
-        Height = 150,
+        Height = 160,
         BackColor = Color.White,
         Cursor = Cursors.Hand,
         BorderStyle = BorderStyle.FixedSingle
@@ -170,10 +201,10 @@ namespace SortingApp.Forms
       {
         Text = description,
         Left = 20,
-        Top = 50,
+        Top = 43,
         Width = card.Width - 60,
-        Height = 90,
-        Font = new Font("Segoe UI", 9),
+        Height = 114,
+        Font = new Font("Segoe UI", 8.0f),
         ForeColor = Color.FromArgb(80, 80, 90)
       };
       card.Controls.Add(lblDesc);
