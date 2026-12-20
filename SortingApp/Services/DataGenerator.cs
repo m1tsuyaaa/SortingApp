@@ -95,6 +95,14 @@ namespace SortingApp.Services
         if (noise > 0)
           y += (NextRandom() * 2.0 - 1.0) * noise;
 
+        if (double.IsNaN(x) || double.IsInfinity(x) ||
+            double.IsNaN(y) || double.IsInfinity(y))
+        {
+          throw new ArgumentException(
+              "При генерации получены слишком большие значения. " +
+              "Уменьшите границы интервала или амплитуду шума.");
+        }
+
         points.Add(new Point2D(x, y));
       }
 

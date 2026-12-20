@@ -64,6 +64,17 @@ namespace SortingApp.Visualization
       double xMin, xMax, yMin, yMax;
       CalculateRange(data, plot, out xMin, out xMax, out yMin, out yMax);
 
+      if (!IsFinite(xMin) || !IsFinite(xMax) ||
+          !IsFinite(yMin) || !IsFinite(yMax) ||
+          !IsFinite(xMax - xMin) || !IsFinite(yMax - yMin) ||
+          xMax - xMin <= 0 || yMax - yMin <= 0)
+      {
+        DrawMessage(graphics, bounds,
+            "Диапазон значений слишком велик для отображения.\n" +
+            "Уменьшите масштаб исходных данных.");
+        return;
+      }
+
       Func<double, double> toPx = x =>
           plot.Left + (x - xMin) / (xMax - xMin) * plot.Width;
       Func<double, double> toPy = y =>
@@ -79,12 +90,17 @@ namespace SortingApp.Visualization
 
     private void DrawPlaceholder(Graphics graphics, Rectangle bounds)
     {
+      DrawMessage(graphics, bounds,
+          "Добавьте точки (x, y) в таблицу или загрузите данные,\n" +
+          "затем нажмите «Рассчитать».");
+    }
+
+    private void DrawMessage(
+        Graphics graphics, Rectangle bounds, string text)
+    {
       using (var font = new Font("Segoe UI", 12))
       using (var brush = new SolidBrush(MutedTextColor))
       {
-        const string text =
-            "Добавьте точки (x, y) в таблицу или загрузите данные,\n" +
-            "затем нажмите «Рассчитать».";
         SizeF size = graphics.MeasureString(text, font);
         graphics.DrawString(text, font, brush,
             bounds.Left + (bounds.Width - size.Width) / 2,
@@ -191,8 +207,11 @@ namespace SortingApp.Visualization
 
           string label = FormatAxis(xValue);
           SizeF size = graphics.MeasureString(label, tickFont);
+          float labelX = px - size.Width / 2f;
+          labelX = Math.Max(labelX, plot.Left - 60f);
+          labelX = Math.Min(labelX, plot.Right - size.Width + 12f);
           graphics.DrawString(label, tickFont, tickBrush,
-              px - size.Width / 2f, plot.Bottom + 4);
+              labelX, plot.Bottom + 4);
         }
 
         for (int i = 0; i <= divisions; i++)
@@ -203,8 +222,9 @@ namespace SortingApp.Visualization
 
           string label = FormatAxis(yValue);
           SizeF size = graphics.MeasureString(label, tickFont);
+          float labelY = Math.Max(plot.Left - size.Width - 5f, 2f);
           graphics.DrawString(label, tickFont, tickBrush,
-              plot.Left - size.Width - 5, py - size.Height / 2f);
+              labelY, py - size.Height / 2f);
         }
       }
     }
@@ -396,12 +416,20 @@ namespace SortingApp.Visualization
       }
     }
 
+    private static bool IsFinite(double value)
+    {
+      return !double.IsNaN(value) && !double.IsInfinity(value);
+    }
+
     private static string FormatAxis(double value)
     {
       if (Math.Abs(value) < 1e-10)
         return "0";
+      // Для очень больших и очень малых значений сохраняем
+      // значащие цифры, иначе соседние деления оси при большом
+      // смещении (например, 1e8 ± 5) выглядели бы одинаково.
       if (Math.Abs(value) >= 100000 || Math.Abs(value) < 0.001)
-        return value.ToString("E1", CultureInfo.InvariantCulture);
+        return value.ToString("G10", CultureInfo.InvariantCulture);
       return value.ToString("0.###", CultureInfo.InvariantCulture);
     }
 

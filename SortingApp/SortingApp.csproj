@@ -76,10 +76,13 @@
     <Compile Include="Forms\MainForm.cs">
       <SubType>Form</SubType>
     </Compile>
-    <Compile Include="Forms\MinimizationForm.cs">
+    <Compile Include="Forms\CriticalPointsForm.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Forms\NewtonForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
+    <Compile Include="Forms\SlaeForm.cs">
       <SubType>Form</SubType>
     </Compile>
     <Compile Include="Forms\StepsForm.cs">
@@ -95,6 +98,7 @@
     <Compile Include="Numeric\FunctionParser.cs" />
     <Compile Include="Numeric\IntegralSolver.cs" />
     <Compile Include="Numeric\LeastSquaresSolver.cs" />
+    <Compile Include="Numeric\SlaeSolver.cs" />
     <Compile Include="Models\Point2D.cs" />
     <Compile Include="Models\PointLoadResult.cs" />
     <Compile Include="Models\SortDirection.cs" />
@@ -108,6 +112,7 @@
     <Compile Include="Services\ExcelLoader.cs" />
     <Compile Include="Services\GoogleSheetsLoader.cs" />
     <Compile Include="Services\GoogleTableLoader.cs" />
+    <Compile Include="Services\SlaeDataIO.cs" />
     <Compile Include="Services\SortService.cs" />
     <Compile Include="Services\ValidationService.cs" />
     <Compile Include="Visualization\ColorPalette.cs" />

@@ -249,6 +249,7 @@ namespace SortingApp.Forms
 
       _grid.Columns.AddRange(new DataGridViewColumn[] { columnX, columnY });
       _grid.CellValidating += Grid_CellValidating;
+      _grid.CellParsing += Grid_CellParsing;
       _grid.CellEndEdit += Grid_CellEndEdit;
       _grid.RowsRemoved += Grid_RowsRemoved;
       _grid.DataError += Grid_DataError;
@@ -502,6 +503,36 @@ namespace SortingApp.Forms
       ClearValidation();
       RefreshPlotFromGrid();
       _lblStatus.Text = "Таблица очищена.";
+    }
+
+    /// <summary>
+    /// Разбирает введённый текст независимо от региональных настроек:
+    /// принимаются и точка, и запятая как десятичный разделитель,
+    /// а пустая ячейка сохраняется как null.
+    /// </summary>
+    private void Grid_CellParsing(
+        object sender, DataGridViewCellParsingEventArgs e)
+    {
+      if (e.RowIndex < 0 || e.ColumnIndex < 0)
+        return;
+
+      string text = e.Value == null
+          ? string.Empty
+          : e.Value.ToString().Trim();
+
+      if (text.Length == 0)
+      {
+        e.Value = null;
+        e.ParsingApplied = true;
+        return;
+      }
+
+      double value;
+      if (TryParseDouble(text, out value))
+      {
+        e.Value = value;
+        e.ParsingApplied = true;
+      }
     }
 
     private void Grid_CellValidating(
@@ -798,7 +829,9 @@ namespace SortingApp.Forms
             FormatValue(result.Coefficients[i]));
       }
 
-      builder.AppendLine("SSE = " + FormatValue(result.SSE));
+      builder.AppendLine(result.SseOverflow
+          ? "SSE = — (переполнение, сумма квадратов слишком велика)"
+          : "SSE = " + FormatValue(result.SSE));
       builder.AppendLine("Формула: " + result.GetFormula());
     }
 
@@ -836,8 +869,13 @@ namespace SortingApp.Forms
             count, a, b, kind, noise);
 
         SetGridPoints(points);
-        _lblStatus.Text = "Сгенерировано точек: " + points.Count + ".";
         Calculate(null, EventArgs.Empty);
+        if ((_linearResult != null && _linearResult.Success) ||
+            (_quadraticResult != null && _quadraticResult.Success))
+        {
+          _lblStatus.Text = "Сгенерировано точек: " + points.Count + ". " +
+              _lblStatus.Text;
+        }
       }
       catch (Exception ex)
       {

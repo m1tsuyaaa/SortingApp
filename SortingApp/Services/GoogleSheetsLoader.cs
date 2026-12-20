@@ -103,7 +103,7 @@ namespace SortingApp.Services
         string id = match.Groups[1].Value;
         string gid = string.Empty;
 
-        Match gidMatch = Regex.Match(value, @"[?&]gid=([0-9]+)");
+        Match gidMatch = Regex.Match(value, @"[?&#]gid=([0-9]+)");
         if (gidMatch.Success)
           gid = "&gid=" + gidMatch.Groups[1].Value;
 

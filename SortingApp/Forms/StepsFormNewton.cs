@@ -22,8 +22,8 @@ namespace SortingApp.Forms
       InitializeUI();
       SetupAnimation();
 
-      _currentStep = _result.Steps.Count - 1;
-      trkIteration.Maximum = _result.Steps.Count - 1;
+      _currentStep = Math.Max(0, _result.Steps.Count - 1);
+      trkIteration.Maximum = Math.Max(0, _result.Steps.Count - 1);
       trkIteration.Value = _currentStep;
       UpdateDisplay();
     }
@@ -109,6 +109,19 @@ namespace SortingApp.Forms
       };
     }
 
+    private string ModeName()
+    {
+      if (_result.IsRoot)
+        return "КОРЕНЬ";
+
+      string name = _result.IsMaximum ? "ГЛОБАЛЬНЫЙ МАКСИМУМ" : "ГЛОБАЛЬНЫЙ МИНИМУМ";
+
+      if (_result.AtBoundary)
+        name += " (граница отрезка)";
+
+      return name;
+    }
+
     private void TogglePlay() { if (_isPlaying) StopPlay(); else StartPlay(); }
 
     private void StartPlay()
@@ -131,23 +144,28 @@ namespace SortingApp.Forms
 
     private void UpdateDisplay()
     {
-      if (_result == null) return;
+      if (_result == null || _result.Steps.Count == 0) return;
       var step = _result.Steps[_currentStep];
-      string modeStr = _result.IsRoot ? "КОРЕНЬ" : (_result.IsMaximum ? "МАКСИМУМ" : "МИНИМУМ");
+      string modeStr = ModeName();
 
       if (_currentStep == _result.Steps.Count - 1)
       {
+        string note = string.IsNullOrEmpty(_result.Note) ? "" : "\n" + _result.Note;
+        string interval = _result.IsRoot
+            ? ""
+            : $"\n║ Отрезок: [{_result.LeftBound:F4}; {_result.RightBound:F4}]";
+
         lblInfo.Text =
             $"╔═══ ФИНАЛ ({modeStr}) ═══╗\n" +
             $"║ x* = {_result.XResult:F8}\n" +
             $"║ f(x*) = {_result.FResult:F8}\n" +
-            $"║ Итераций: {_result.Iterations}\n" +
-            $"╚═════════════════════════╝";
+            $"║ Итераций: {_result.Iterations}" + interval + "\n" +
+            $"╚═════════════════════════╝" + note;
       }
       else
       {
         lblInfo.Text =
-            $"Итерация {step.Number}\n" +
+            $"Шаг {step.Number + 1} из {_result.Steps.Count - 1}  ({step.Comment})\n" +
             $"───────────────────────────\n" +
             $"x  = {step.X:F8}\n" +
             $"f(x)  = {step.FX:F8}\n" +
@@ -155,7 +173,7 @@ namespace SortingApp.Forms
             $"f''(x)= {step.D2FX:F8}\n" +
             $"───────────────────────────\n" +
             $"Δx = {step.DeltaX:F8}\n" +
-            $"x_next = {step.X - step.DeltaX:F8}";
+            $"x_next = {step.XNext:F8}";
       }
     }
 

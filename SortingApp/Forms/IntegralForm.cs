@@ -333,13 +333,13 @@ namespace SortingApp.Forms
 
       var lblLegend = new Label
       {
-        Text = "★ — оптимальное число разбиений\n\n" +
+        Text = "★ — оптимальное число разбиений\n" +
+               "Δ — |I(n/2) − I(n)| к пред. n\n\n" +
                "Цветные пунктирные линии — все\n" +
-               "просчитанные варианты n.\n" +
-               "Включите «Показать историю\n" +
-               "разбиений» в меню «Действия».\n\n" +
-               "Стрелки меню позволяют пошагово\n" +
-               "перебирать историю.",
+               "варианты n из истории.\n" +
+               "Меню «Действия» → «Показать\n" +
+               "историю разбиений».\n\n" +
+               "Стрелки меню листают историю.",
         Left = 12,
         Top = 630,
         Width = 315,
@@ -436,7 +436,11 @@ namespace SortingApp.Forms
               "• трапеций;\n" +
               "• парабол (Симпсона).\n\n" +
               "Для каждого метода число разбиений n\n" +
-              "удваивается, пока |I_n - I_2n| < ε.\n\n" +
+              "удваивается, пока |I_n - I_2n| < ε.\n" +
+              "Перед остановкой значение проверяется\n" +
+              "на независимых сетках n+2, n+4, n+6\n" +
+              "(защита от алиасинга на осциллирующих\n" +
+              "функциях).\n\n" +
               "Все варианты n сохраняются в истории\n" +
               "и могут быть показаны на графике.\n\n" +
               "Горячие клавиши:\n" +
@@ -704,12 +708,14 @@ namespace SortingApp.Forms
         builder.AppendLine(new string('-', 38));
         builder.AppendLine("I ≈ " + FormatValue(result.Value));
         builder.AppendLine("n = " + result.N);
-        builder.AppendLine("|I_n - I_2n| ≈ " +
+        builder.AppendLine("|I(n/2) - I(n)| ≈ " +
             FormatValue(result.ErrorEstimate));
         builder.AppendLine("Итераций: " + result.Iterations);
         builder.AppendLine(result.Converged
             ? "Точность достигнута"
             : "Точность НЕ достигнута");
+        if (!result.Converged)
+          builder.AppendLine($"(предел: n = {IntegralSolver.MaxPartitions})");
         builder.AppendLine();
       }
 
@@ -777,7 +783,25 @@ namespace SortingApp.Forms
       bool hasHistory = _lstHistory.Items.Count > 0;
       _miPrevHistory.Enabled = hasHistory;
       _miNextHistory.Enabled = hasHistory;
-      _miOptimalHistory.Enabled = hasHistory;
+
+      // «Оптимальное разбиение» доступно только если сходимость
+      // действительно была достигнута и звёздочка есть в истории.
+      bool hasOptimal = false;
+      IntegralResult result;
+      if (_displayedMethod.HasValue &&
+          _results.TryGetValue(_displayedMethod.Value, out result))
+      {
+        foreach (PartitionHistoryEntry entry in result.History)
+        {
+          if (entry.IsOptimal)
+          {
+            hasOptimal = true;
+            break;
+          }
+        }
+      }
+
+      _miOptimalHistory.Enabled = hasHistory && hasOptimal;
     }
 
     private void HistoryList_SelectedIndexChanged(object sender, EventArgs e)
@@ -821,12 +845,33 @@ namespace SortingApp.Forms
 
     private void GoToOptimalHistory()
     {
-      if (_lstHistory.Items.Count == 0)
+      if (_lstHistory.Items.Count == 0 || !_displayedMethod.HasValue)
         return;
 
-      _previewIndex = _lstHistory.Items.Count - 1;
+      IntegralResult result;
+      if (!_results.TryGetValue(_displayedMethod.Value, out result))
+        return;
+
+      // Ищем именно помеченное звёздочкой оптимальное разбиение,
+      // а не просто последнюю строку списка.
+      int index = -1;
+      for (int i = 0; i < result.History.Count; i++)
+      {
+        if (result.History[i].IsOptimal)
+        {
+          index = i;
+          break;
+        }
+      }
+
+      if (index < 0)
+        return;
+      if (index >= _lstHistory.Items.Count)
+        index = _lstHistory.Items.Count - 1;
+
+      _previewIndex = index;
       _updatingHistory = true;
-      _lstHistory.SelectedIndex = _previewIndex;
+      _lstHistory.SelectedIndex = index;
       _updatingHistory = false;
       _graph.Invalidate();
     }

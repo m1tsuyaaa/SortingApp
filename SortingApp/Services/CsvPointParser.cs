@@ -112,9 +112,74 @@ namespace SortingApp.Services
       return !double.IsNaN(value) && !double.IsInfinity(value);
     }
 
+    /// <summary>
+    /// Выбирает разделитель по тому, при каком варианте первые два
+    /// столбца чаще оказываются числами. Это важно для русскоязычных
+    /// CSV: при разделителе «;» и десятичной запятой (1,5;2,5) простой
+    /// подсчёт запятых ошибочно выбирал бы запятую.
+    /// </summary>
     private static char DetectDelimiter(string text)
     {
-      int commas = 0, semicolons = 0, tabs = 0;
+      char[] candidates = { '\t', ';', ',' };
+      int[] counts = CountDelimiters(text);
+
+      char best = ',';
+      double bestScore = -1;
+      int bestCount = -1;
+
+      for (int c = 0; c < candidates.Length; c++)
+      {
+        char candidate = candidates[c];
+        List<List<string>> rows = ParseRows(text, candidate);
+        int considered = 0;
+        int valid = 0;
+
+        foreach (List<string> row in rows)
+        {
+          if (IsEmptyRow(row))
+            continue;
+
+          considered++;
+          if (row.Count >= 2 &&
+              TryParseNumber(row[0], out _) &&
+              TryParseNumber(row[1], out _))
+          {
+            valid++;
+          }
+
+          if (considered >= 20)
+            break;
+        }
+
+        double score = considered == 0 ? 0 : (double)valid / considered;
+
+        if (score > bestScore + 1e-12 ||
+            (Math.Abs(score - bestScore) <= 1e-12 &&
+             counts[c] > bestCount))
+        {
+          bestScore = score;
+          bestCount = counts[c];
+          best = candidate;
+        }
+      }
+
+      return best;
+    }
+
+    private static bool IsEmptyRow(List<string> row)
+    {
+      foreach (string cell in row)
+      {
+        if (!string.IsNullOrWhiteSpace(cell))
+          return false;
+      }
+
+      return true;
+    }
+
+    private static int[] CountDelimiters(string text)
+    {
+      int[] counts = new int[3]; // tab, ';', ','
       bool inQuotes = false;
 
       for (int i = 0; i < text.Length; i++)
@@ -130,19 +195,12 @@ namespace SortingApp.Services
         if (inQuotes)
           continue;
 
-        if (c == ',') commas++;
-        else if (c == ';') semicolons++;
-        else if (c == '\t') tabs++;
-
-        if (c == '\r' || c == '\n')
-          break;
+        if (c == '\t') counts[0]++;
+        else if (c == ';') counts[1]++;
+        else if (c == ',') counts[2]++;
       }
 
-      if (tabs >= commas && tabs >= semicolons && tabs > 0)
-        return '\t';
-      if (semicolons > commas)
-        return ';';
-      return ',';
+      return counts;
     }
 
     private static List<List<string>> ParseRows(string text, char delimiter)

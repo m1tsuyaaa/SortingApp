@@ -69,17 +69,17 @@ namespace SortingApp.Forms
 
       // Карточка 2 — Дихотомия
       var card2 = CreateTaskCard(
-          "📐  Задача 2: Поиск минимума",
+          "📐  Задача 2: Критические точки",
           "Метод половинного деления (дихотомии)\n" +
-          "для поиска локального минимума f(x)\n" +
+          "для поиска критических точек f(x)\n" +
           "на отрезке [a, b] с точностью ε\n\n" +
-          "• Парсер формул\n" +
-          "• График с осями\n" +
-          "• Пошаговый просмотр\n" +
-          "• Проверка унимодальности",
+          "• Минимумы, максимумы, перегибы\n" +
+          "• Парсер формул и график\n" +
+          "• Поиск корней функции\n" +
+          "• Экспорт результатов в CSV",
           Color.FromArgb(70, 180, 120),
           275,
-          (s, e) => OpenTask(new MinimizationForm()));
+          (s, e) => OpenTask(new CriticalPointsForm()));
 
       Controls.Add(card2);
 
@@ -143,12 +143,27 @@ namespace SortingApp.Forms
 
       Controls.Add(card6);
 
+      // Карточка 7 — Методы решения СЛАУ
+      var card7 = CreateTaskCard(
+          "🔢 Задача 7: Методы решения СЛАУ",
+          "Решение систем A·X + B = 0 методами\n" +
+          "Гаусса, Жордана — Гаусса и Крамера\n\n" +
+          "• Асинхронный расчёт и замер времени\n" +
+          "• Проверка вырожденности и невязка\n" +
+          "• Импорт/экспорт Excel и Google Таблиц\n" +
+          "• Генерация случайных систем (2 ≤ N ≤ 50)",
+          Color.FromArgb(80, 100, 170),
+          1125,
+          (s, e) => OpenTask(new SlaeForm()));
+
+      Controls.Add(card7);
+
       // Нижняя подпись
       var lblFooter = new Label
       {
         Text = "© 2026 · WinForms · C# · Численные методы",
         Left = 0,
-        Top = 1130,
+        Top = 1300,
         Width = ClientSize.Width - 30,
         Height = 25,
         TextAlign = ContentAlignment.MiddleCenter,

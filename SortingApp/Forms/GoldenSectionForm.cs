@@ -22,6 +22,7 @@ namespace SortingApp.Forms
     private Func<double, double> _lastFunc;
     private double _lastA, _lastB;
     private GoldenResult _lastResult;
+    private bool _hasExtremum = false;
     private int _currentStep = -1;
 
     // Критические точки и корни
@@ -76,7 +77,7 @@ namespace SortingApp.Forms
       actionMenu.DropDownItems.Add(new ToolStripSeparator());
       actionMenu.DropDownItems.Add("Пример 1: x² - 4x + 3 (min)", null, (s, e) => SetExample(1));
       actionMenu.DropDownItems.Add("Пример 2: -x² + 4x - 3 (max)", null, (s, e) => SetExample(2));
-      actionMenu.DropDownItems.Add("Пример 3: |x - 2| (корень)", null, (s, e) => SetExample(3));
+      actionMenu.DropDownItems.Add("Пример 3: |x - 2| (минимум, излом)", null, (s, e) => SetExample(3));
 
       var viewMenu = new ToolStripMenuItem("Вид");
       viewMenu.DropDownItems.Add("Сбросить вид (ПКМ)", null, (s, e) => ResetView());
@@ -85,13 +86,20 @@ namespace SortingApp.Forms
       helpMenu.DropDownItems.Add("О методе", null, (s, e) =>
           MessageBox.Show(
               "МЕТОД ЗОЛОТОГО СЕЧЕНИЯ\n\n" +
-              "Ищет экстремум (min/max) унимодальной функции.\n\n" +
+              "Ищет экстремум (min/max) унимодальной функции.\n" +
+              "Функция должна быть непостоянной на отрезке.\n\n" +
               "Алгоритм:\n" +
               "1. x1 = b - φ(b - a)\n" +
               "2. x2 = a + φ(b - a)\n" +
-              "3. Если f(x1) < f(x2) → b = x2, иначе a = x1\n" +
+              "3. Минимум: f(x1) < f(x2) → b = x2, иначе a = x1\n" +
+              "   Максимум: f(x1) > f(x2) → b = x2, иначе a = x1\n" +
               "4. Повторять, пока (b - a) > ε\n\n" +
-              "φ = 0.6180339887 (золотое сечение)\n\n" +
+              "Если функция на отрезке монотонна, минимум/максимум\n" +
+              "достигается на границе — это граничный экстремум,\n" +
+              "а не внутренняя точка локального экстремума.\n\n" +
+              "Φ = 1.6180339887 — золотое сечение\n" +
+              "φ = 1/Φ = 0.6180339887 — коэффициент в формулах\n" +
+              "    (x1 = b - (b-a)/Φ — то же самое)\n\n" +
               "МОДУЛЬ:\n" +
               "Можно писать |x - 2| — парсер поймёт.\n" +
               "Поддерживается: + - * / ^ ( ) | |\n" +
@@ -303,17 +311,33 @@ namespace SortingApp.Forms
         _lastB = b;
         _lastResult = GoldenSectionMethod.FindExtremum(func, a, b, eps, findMax);
         _currentStep = _lastResult.Steps.Count - 1;
+        _hasExtremum = true;
 
         _offsetX = 0;
         _offsetY = 0;
         _zoom = 1.0f;
+
+        // Граничный экстремум — это минимум/максимум на отрезке,
+        // а не внутренняя точка локального экстремума.
+        double span = Math.Max(1.0, Math.Abs(b - a));
+        bool atLeftBoundary = Math.Abs(_lastResult.XExtremum - a) <= 1e-9 * span;
+        bool atRightBoundary = Math.Abs(_lastResult.XExtremum - b) <= 1e-9 * span;
+        string boundaryInfo = "";
+        if (atLeftBoundary || atRightBoundary)
+        {
+          boundaryInfo =
+              $"\nТип: граничный {(_lastResult.IsMaximum ? "максимум" : "минимум")}" +
+              $" ({(atLeftBoundary ? "a" : "b")})\n" +
+              "Значение достигается на границе отрезка.";
+        }
 
         lblResult.Text =
             $"РЕЗУЛЬТАТ ({(_lastResult.IsMaximum ? "МАКСИМУМ" : "МИНИМУМ")}):\n" +
             $"x* = {_lastResult.XExtremum:F6}\n" +
             $"f(x*) = {_lastResult.FExtremum:F6}\n" +
             $"Итераций: {_lastResult.Iterations}\n" +
-            $"Точность: {_lastResult.FinalInterval:E3}";
+            $"Точность: {_lastResult.FinalInterval:E3}" +
+            boundaryInfo;
 
         graphPanel.Invalidate();
         this.Text = "Метод золотого сечения — Расчёт завершён";
@@ -331,12 +355,14 @@ namespace SortingApp.Forms
           _lastFunc = func;
           _lastA = a;
           _lastB = b;
+          _hasExtremum = false;
           _criticalPoints = ex.AllCriticalPoints != null ? new List<CriticalPoint>(ex.AllCriticalPoints) : new List<CriticalPoint>();
 
           _lastResult = new GoldenResult
           {
             XExtremum = (a + b) / 2,
             FExtremum = func((a + b) / 2),
+            IsMaximum = findMax,
             Iterations = 0,
             FinalInterval = b - a,
             Steps = new List<GoldenIteration>
@@ -346,20 +372,43 @@ namespace SortingApp.Forms
           };
           _currentStep = 0;
 
-          lblResult.Text = $"⚠ Функция немонотонна.\nНайдено: {ex.AllCriticalPoints?.Count ?? 0} критических точек.";
+          lblResult.Text = $"⚠ Функция не унимодальна.\nНайдено: {ex.AllCriticalPoints?.Count ?? 0} критических точек.";
           graphPanel.Invalidate();
+        }
+        else
+        {
+          ResetCalculationState();
         }
       }
       catch (Exception ex)
       {
+        ResetCalculationState();
         ShowError($"Ошибка расчёта:\n{ex.Message}");
       }
+    }
+
+    /// <summary>
+    /// Сбрасывает результаты, чтобы на графике не оставался
+    /// устаревший экстремум от предыдущего расчёта.
+    /// </summary>
+    private void ResetCalculationState()
+    {
+      _lastFunc = null;
+      _lastResult = null;
+      _currentStep = -1;
+      _hasExtremum = false;
+      _criticalPoints.Clear();
+      lblResult.Text = "—";
+      this.Text = "Метод золотого сечения";
+      graphPanel.Invalidate();
     }
 
     // ================== Поиск корней ==================
     private void FindAllRoots(object sender, EventArgs e)
     {
       _roots.Clear();
+      _criticalPoints.Clear();
+      _hasExtremum = false;
       if (!TryParseDouble(txtA.Text, out double a) || !TryParseDouble(txtB.Text, out double b)) { ShowError("Некорректные границы a и b!"); return; }
       if (a >= b) { ShowError("Должно быть a < b!"); return; }
 
@@ -376,21 +425,21 @@ namespace SortingApp.Forms
         _lastB = b;
         _roots = RootFinder.FindRoots(func, a, b, 1e-8, 2000);
 
-        if (_lastResult == null)
+        // Псевдорезультат нужен только для отрисовки графика функции:
+        // экстремум здесь не вычисляется, поэтому _hasExtremum = false.
+        _lastResult = new GoldenResult
         {
-          _lastResult = new GoldenResult
-          {
-            XExtremum = (a + b) / 2,
-            FExtremum = func((a + b) / 2),
-            Iterations = 0,
-            FinalInterval = b - a,
-            Steps = new List<GoldenIteration>
-                        {
-                            new GoldenIteration { Number = 0, A = a, B = b, X1 = a, X2 = b, F1 = func(a), F2 = func(b) }
-                        }
-          };
-          _currentStep = 0;
-        }
+          XExtremum = (a + b) / 2,
+          FExtremum = func((a + b) / 2),
+          IsMaximum = rbMax.Checked,
+          Iterations = 0,
+          FinalInterval = b - a,
+          Steps = new List<GoldenIteration>
+                      {
+                          new GoldenIteration { Number = 0, A = a, B = b, X1 = a, X2 = b, F1 = func(a), F2 = func(b) }
+                      }
+        };
+        _currentStep = 0;
 
         int negToPos = 0, posToNeg = 0;
         foreach (var r in _roots)
@@ -445,6 +494,7 @@ namespace SortingApp.Forms
       _lastFunc = null;
       _lastResult = null;
       _currentStep = -1;
+      _hasExtremum = false;
       _criticalPoints.Clear();
       _roots.Clear();
       _offsetX = 0; _offsetY = 0; _zoom = 1.0f;
@@ -588,7 +638,6 @@ namespace SortingApp.Forms
         return;
       }
 
-      var currentStep = _lastResult.Steps[0];
       double xMin = _lastA, xMax = _lastB;
       int samples = 600;
       double yMin = double.MaxValue, yMax = double.MinValue;
@@ -681,40 +730,104 @@ namespace SortingApp.Forms
         }
       }
 
-      // Точки x1, x2
-      bool isFinal = (_lastResult.Steps.Count <= 1);
-      if (!isFinal && _currentStep < _lastResult.Steps.Count - 1)
+      // Точки x1, x2 текущего шага.
+      // Раньше здесь всегда использовался Steps[0], поэтому график
+      // не показывал точки выбранного шага.
+      if (_hasExtremum && _lastResult.Steps.Count > 0)
       {
+        int stepIndex = Math.Max(0,
+            Math.Min(_currentStep, _lastResult.Steps.Count - 1));
+        var currentStep = _lastResult.Steps[stepIndex];
+
+        float px1 = toPx(currentStep.X1);
+        float py1 = toPy(currentStep.F1);
+        float px2 = toPx(currentStep.X2);
+        float py2 = toPy(currentStep.F2);
+
         using (var brush = new SolidBrush(Color.Orange))
         {
-          g.FillEllipse(brush, toPx(currentStep.X1) - 4, toPy(currentStep.F1) - 4, 8, 8);
-          g.FillEllipse(brush, toPx(currentStep.X2) - 4, toPy(currentStep.F2) - 4, 8, 8);
+          if (px1 >= padLeft && px1 <= padLeft + plotW &&
+              py1 >= padTop && py1 <= padTop + plotH)
+            g.FillEllipse(brush, px1 - 4, py1 - 4, 8, 8);
+
+          if (px2 >= padLeft && px2 <= padLeft + plotW &&
+              py2 >= padTop && py2 <= padTop + plotH)
+            g.FillEllipse(brush, px2 - 4, py2 - 4, 8, 8);
+        }
+      }
+
+      // Критические точки (показываются при неунимодальной функции)
+      if (_criticalPoints != null && _criticalPoints.Count > 0)
+      {
+        foreach (var cp in _criticalPoints)
+        {
+          if (double.IsNaN(cp.F) || double.IsInfinity(cp.F))
+            continue;
+
+          float px = toPx(cp.X);
+          float py = toPy(cp.F);
+          if (px < padLeft || px > padLeft + plotW ||
+              py < padTop || py > padTop + plotH)
+            continue;
+
+          bool isMax = cp.Type == CriticalPointType.Maximum;
+          Color color = isMax
+              ? Color.FromArgb(120, 0, 170)
+              : Color.FromArgb(210, 110, 0);
+
+          using (var pen = new Pen(color, 2))
+          using (var font = new Font("Segoe UI", 7.5f, FontStyle.Bold))
+          using (var brush = new SolidBrush(color))
+          {
+            g.DrawEllipse(pen, px - 6, py - 6, 12, 12);
+            g.DrawString(isMax ? "max" : "min", font, brush,
+                px - 10, py + 8);
+          }
         }
       }
 
       // Точка экстремума
-      float pxE = toPx(_lastResult.XExtremum);
-      float pyE = toPy(_lastResult.FExtremum);
-      Color pointColor = _lastResult.IsMaximum ? Color.Blue : Color.Red;
-
-      using (var glow = new SolidBrush(Color.FromArgb(60, pointColor)))
-        g.FillEllipse(glow, pxE - 15, pyE - 15, 30, 30);
-
-      using (var brush = new SolidBrush(pointColor))
-        g.FillEllipse(brush, pxE - 8, pyE - 8, 16, 16);
-
-      using (var pen = new Pen(Color.White, 2))
-        g.DrawEllipse(pen, pxE - 8, pyE - 8, 16, 16);
-
-      using (var font = new Font("Segoe UI", 9, FontStyle.Bold))
-      using (var brush = new SolidBrush(_lastResult.IsMaximum ? Color.DarkBlue : Color.DarkRed))
-      using (var bgBrush = new SolidBrush(Color.FromArgb(220, Color.White)))
+      if (_hasExtremum)
       {
-        string label = _lastResult.IsMaximum ? "MAX" : "MIN";
-        string text = $"{label} ({_lastResult.XExtremum:F4}; {_lastResult.FExtremum:F4})";
-        var size = g.MeasureString(text, font);
-        g.FillRectangle(bgBrush, pxE + 15, pyE - 25, size.Width + 6, size.Height + 2);
-        g.DrawString(text, font, brush, pxE + 18, pyE - 24);
+        float pxE = toPx(_lastResult.XExtremum);
+        float pyE = toPy(_lastResult.FExtremum);
+        Color pointColor = _lastResult.IsMaximum ? Color.Blue : Color.Red;
+
+        using (var glow = new SolidBrush(Color.FromArgb(60, pointColor)))
+          g.FillEllipse(glow, pxE - 15, pyE - 15, 30, 30);
+
+        using (var brush = new SolidBrush(pointColor))
+          g.FillEllipse(brush, pxE - 8, pyE - 8, 16, 16);
+
+        using (var pen = new Pen(Color.White, 2))
+          g.DrawEllipse(pen, pxE - 8, pyE - 8, 16, 16);
+
+        using (var font = new Font("Segoe UI", 9, FontStyle.Bold))
+        using (var brush = new SolidBrush(_lastResult.IsMaximum ? Color.DarkBlue : Color.DarkRed))
+        using (var bgBrush = new SolidBrush(Color.FromArgb(220, Color.White)))
+        {
+          double span = Math.Max(1.0, Math.Abs(_lastB - _lastA));
+          bool atBoundary =
+              Math.Abs(_lastResult.XExtremum - _lastA) <= 1e-9 * span ||
+              Math.Abs(_lastResult.XExtremum - _lastB) <= 1e-9 * span;
+
+          string label = _lastResult.IsMaximum ? "MAX" : "MIN";
+          if (atBoundary) label += " (граница)";
+
+          string text = $"{label} ({_lastResult.XExtremum:F4}; {_lastResult.FExtremum:F4})";
+          var size = g.MeasureString(text, font);
+
+          // Подпись не должна вылезать за пределы графика.
+          float labelX = pxE + 15;
+          float labelY = pyE - 25;
+          if (labelX + size.Width + 6 > padLeft + plotW)
+            labelX = pxE - 15 - size.Width - 6;
+          if (labelX < padLeft) labelX = padLeft;
+          if (labelY < padTop) labelY = pyE + 15;
+
+          g.FillRectangle(bgBrush, labelX, labelY, size.Width + 6, size.Height + 2);
+          g.DrawString(text, font, brush, labelX + 3, labelY + 1);
+        }
       }
 
       // Корни

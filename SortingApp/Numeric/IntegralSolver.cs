@@ -25,7 +25,10 @@ namespace SortingApp.Numeric
     /// <summary>Значение интеграла при данном n.</summary>
     public double Value { get; set; }
 
-    /// <summary>Оценка погрешности |I_n - I_2n|.</summary>
+    /// <summary>
+    /// Оценка погрешности |I_{N/2} - I_N| — отличие от предыдущего
+    /// (вдвое более грубого) разбиения. Для первого разбиения не определена.
+    /// </summary>
     public double Difference { get; set; }
 
     /// <summary>Является ли это разбиение итоговым (оптимальным).</summary>
@@ -136,6 +139,7 @@ namespace SortingApp.Numeric
     {
       if (func == null)
         throw new ArgumentNullException(nameof(func));
+      CheckFiniteBounds(a, b);
       if (a >= b)
         throw new ArgumentException("Левая граница должна быть меньше правой.");
 
@@ -151,6 +155,9 @@ namespace SortingApp.Numeric
 
     /// <summary>
     /// Основной алгоритм: удваиваем n, пока |I_n - I_2n| >= epsilon.
+    /// Перед признанием сходимости значение контролируется на независимых
+    /// сетках nextN+2, nextN+4, nextN+6 (защита от алиасинга на
+    /// осциллирующих функциях).
     /// </summary>
     public static IntegralResult Solve(
         Func<double, double> func,
@@ -161,6 +168,7 @@ namespace SortingApp.Numeric
     {
       if (func == null)
         throw new ArgumentNullException(nameof(func));
+      CheckFiniteBounds(a, b);
       if (a >= b)
         throw new ArgumentException("Левая граница a должна быть меньше правой границы b.");
       if (double.IsNaN(epsilon) || double.IsInfinity(epsilon) || epsilon <= 0)
@@ -205,9 +213,9 @@ namespace SortingApp.Numeric
         double current = Compute(func, a, b, method, nextN);
         double difference = Math.Abs(current - previous);
 
-        // Заполняем оценку погрешности для предыдущей строки истории.
-        result.History[result.History.Count - 1].Difference = difference;
-
+        // Разность относится к новой строке (текущему n): она показывает
+        // отличие от предыдущего разбиения n/2. Предыдущую строку не
+        // перезаписываем, иначе в колонке Δ смешивались бы пары сеток.
         result.History.Add(new PartitionHistoryEntry
         {
           N = nextN,
@@ -219,6 +227,39 @@ namespace SortingApp.Numeric
 
         if (difference < epsilon)
         {
+          // Дополнительная контрольная проверка на независимых сетках
+          // nextN + 2, +4, +6: при кратности частоты колебаний функции
+          // числу разбиений значения I_n и I_2n могут случайно совпасть
+          // (алиасинг), и критерий преждевременно объявит о достижении
+          // точности. Сетки, не кратные двойке разбиений, вскрывают
+          // такое совпадение. Для гладких функций разность с контролем
+          // заведомо меньше |I_n - I_2n|, поэтому проверка не мешает.
+          bool controlFailed = false;
+          for (int offset = 2; offset <= 6; offset += 2)
+          {
+            int controlN = nextN + offset;
+            if (controlN > MaxPartitions)
+              continue;
+
+            if (method == IntegralMethod.Simpson && controlN % 2 != 0)
+              controlN++;
+
+            double control = Compute(func, a, b, method, controlN);
+            if (Math.Abs(control - current) >= epsilon)
+            {
+              controlFailed = true;
+              break;
+            }
+          }
+
+          if (controlFailed)
+          {
+            // Совпадение было случайным — продолжаем удвоение n.
+            previous = current;
+            n = nextN;
+            continue;
+          }
+
           result.Converged = true;
           result.Value = current;
           result.N = nextN;
@@ -263,21 +304,27 @@ namespace SortingApp.Numeric
 
     /// <summary>
     /// Метод прямоугольников (значение в середине каждого отрезка).
+    /// Суммирование компенсационное (Кэхэна) — уменьшает накопление
+    /// ошибок округления при большом числе разбиений.
     /// </summary>
     public static double ComputeRectangle(
         Func<double, double> func, double a, double b, int n)
     {
+      if (func == null)
+        throw new ArgumentNullException(nameof(func));
       CheckPartitions(n);
+
       double h = (b - a) / n;
       double sum = 0;
+      double compensation = 0;
 
       for (int i = 0; i < n; i++)
       {
         double x = a + (i + 0.5) * h;
-        sum += SafeEvaluate(func, x);
+        AddCompensated(ref sum, ref compensation, SafeEvaluate(func, x));
       }
 
-      return sum * h;
+      return EnsureFinite(sum * h);
     }
 
     /// <summary>
@@ -286,14 +333,25 @@ namespace SortingApp.Numeric
     public static double ComputeTrapezoid(
         Func<double, double> func, double a, double b, int n)
     {
+      if (func == null)
+        throw new ArgumentNullException(nameof(func));
       CheckPartitions(n);
+
       double h = (b - a) / n;
-      double sum = 0.5 * (SafeEvaluate(func, a) + SafeEvaluate(func, b));
+      double sum = 0;
+      double compensation = 0;
+
+      AddCompensated(ref sum, ref compensation,
+          0.5 * SafeEvaluate(func, a));
 
       for (int i = 1; i < n; i++)
-        sum += SafeEvaluate(func, a + i * h);
+        AddCompensated(ref sum, ref compensation,
+            SafeEvaluate(func, a + i * h));
 
-      return sum * h;
+      AddCompensated(ref sum, ref compensation,
+          0.5 * SafeEvaluate(func, b));
+
+      return EnsureFinite(sum * h);
     }
 
     /// <summary>
@@ -302,21 +360,57 @@ namespace SortingApp.Numeric
     public static double ComputeSimpson(
         Func<double, double> func, double a, double b, int n)
     {
+      if (func == null)
+        throw new ArgumentNullException(nameof(func));
+      CheckPartitions(n);
+
       if (n < 2)
         n = 2;
       if (n % 2 != 0)
         n++;
 
       double h = (b - a) / n;
-      double sum = SafeEvaluate(func, a) + SafeEvaluate(func, b);
+      double sum = 0;
+      double compensation = 0;
+
+      AddCompensated(ref sum, ref compensation, SafeEvaluate(func, a));
+      AddCompensated(ref sum, ref compensation, SafeEvaluate(func, b));
 
       for (int i = 1; i < n; i++)
       {
         double value = SafeEvaluate(func, a + i * h);
-        sum += (i % 2 == 0) ? 2 * value : 4 * value;
+        AddCompensated(ref sum, ref compensation,
+            (i % 2 == 0) ? 2.0 * value : 4.0 * value);
       }
 
-      return sum * h / 3.0;
+      return EnsureFinite(sum * h / 3.0);
+    }
+
+    /// <summary>
+    /// Компенсированное суммирование Кэхэна: возвращает сумму, в которой
+    /// ошибка округления существенно меньше, чем при наивном накоплении.
+    /// </summary>
+    private static void AddCompensated(
+        ref double sum, ref double compensation, double value)
+    {
+      double y = value - compensation;
+      double next = sum + y;
+      compensation = (next - sum) - y;
+      sum = next;
+    }
+
+    /// <summary>
+    /// Проверяет, что итог вычислений конечен.
+    /// </summary>
+    private static double EnsureFinite(double value)
+    {
+      if (double.IsNaN(value) || double.IsInfinity(value))
+        throw new IntegralEvaluationException(
+            "Результат интегрирования получился неопределённым или " +
+            "переполненным (значения функции слишком велики).",
+            double.NaN);
+
+      return value;
     }
 
     /// <summary>
@@ -346,6 +440,14 @@ namespace SortingApp.Numeric
       }
 
       return y;
+    }
+
+    private static void CheckFiniteBounds(double a, double b)
+    {
+      if (double.IsNaN(a) || double.IsInfinity(a) ||
+          double.IsNaN(b) || double.IsInfinity(b))
+        throw new ArgumentException(
+            "Границы интегрирования a и b должны быть конечными числами.");
     }
 
     private static void CheckPartitions(int n)

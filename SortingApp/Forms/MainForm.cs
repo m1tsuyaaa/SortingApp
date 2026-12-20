@@ -104,9 +104,9 @@ namespace SortingApp.Forms
       });
 
       var taskMenu = new ToolStripMenuItem("Задача 2");
-      taskMenu.DropDownItems.Add("Поиск минимума (дихотомия)...", null, (s, e) =>
+      taskMenu.DropDownItems.Add("Поиск критических точек (дихотомия)...", null, (s, e) =>
       {
-        var f = new MinimizationForm();
+        var f = new CriticalPointsForm();
         f.Show(this);
       });
 

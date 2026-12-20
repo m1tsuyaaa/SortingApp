@@ -90,7 +90,7 @@ namespace SortingApp.Visualization
           plot.Bottom - (y - yMin) / (yMax - yMin) * plot.Height;
 
       DrawGridAndTicks(graphics, plot, data, yMin, yMax, toPx, toPy);
-      DrawHistory(graphics, plot, data, toPx, toPy);
+      DrawHistory(graphics, bounds, plot, data, toPx, toPy);
       DrawPartitions(graphics, plot, data, toPx, toPy);
       DrawFunction(graphics, plot, data, toPx, toPy);
       DrawAxes(graphics, plot, data, yMin, yMax, toPx, toPy);
@@ -194,51 +194,147 @@ namespace SortingApp.Visualization
     }
 
     private void DrawHistory(
-        Graphics graphics, Rectangle plot, IntegralPlotData data,
-        Func<double, double> toPx, Func<double, double> toPy)
+        Graphics graphics, Rectangle bounds, Rectangle plot,
+        IntegralPlotData data, Func<double, double> toPx, Func<double, double> toPy)
     {
       if (!data.ShowHistory || data.History == null || data.History.Count == 0)
         return;
 
-      int labelIndex = 0;
+      int count = data.History.Count;
 
-      for (int historyIndex = 0;
-           historyIndex < data.History.Count && historyIndex < HistoryColors.Length;
-           historyIndex++)
+      // 1. Пунктирные линии для ВСЕХ просчитанных разбиений (не только
+      //    для первых восьми). Сначала рисуем невыбранные варианты, а
+      //    выбранный — последним, поверх остальных, чтобы его сетка не
+      //    тонула в линиях более мелких разбиений.
+      for (int pass = 0; pass < 2; pass++)
       {
-        PartitionHistoryEntry entry = data.History[historyIndex];
-        if (entry.N <= 0)
-          continue;
+        bool selectedPass = pass == 1;
 
-        Color color = HistoryColors[historyIndex % HistoryColors.Length];
-        bool highlighted = historyIndex == data.PreviewIndex;
-
-        using (var pen = new Pen(
-            Color.FromArgb(highlighted ? 170 : 70, color), highlighted ? 1.7f : 1f))
+        for (int historyIndex = 0; historyIndex < count; historyIndex++)
         {
-          pen.DashStyle = DashStyle.Dash;
+          bool highlighted = historyIndex == data.PreviewIndex;
+          if (highlighted != selectedPass)
+            continue;
 
-          int n = entry.N;
-          int stride = Math.Max(1, n / 160);
-          for (int j = 0; j <= n; j += stride)
+          PartitionHistoryEntry entry = data.History[historyIndex];
+          if (entry.N <= 0)
+            continue;
+
+          Color color = GetHistoryColor(historyIndex);
+
+          using (var pen = new Pen(
+              Color.FromArgb(highlighted ? 210 : 55, color),
+              highlighted ? 2.0f : 1f))
           {
-            double x = data.A + (data.B - data.A) * j / n;
-            float px = (float)toPx(x);
-            graphics.DrawLine(pen, px, plot.Top, px, plot.Bottom);
+            pen.DashStyle = DashStyle.Dash;
+
+            int n = entry.N;
+            int stride = Math.Max(1, n / 160);
+            for (int j = 0; j <= n; j += stride)
+            {
+              double x = data.A + (data.B - data.A) * j / n;
+              float px = (float)toPx(x);
+              graphics.DrawLine(pen, px, plot.Top, px, plot.Bottom);
+            }
           }
         }
-
-        // Подпись истории под графиком, чтобы не перекрывать заголовок.
-        float lx = plot.Left + 4 + labelIndex * 58;
-        float ly = plot.Bottom + 20;
-        using (var brush = new SolidBrush(color))
-          graphics.FillRectangle(brush, lx, ly + 2, 9, 9);
-        using (var font = new Font("Segoe UI", 7.5f))
-        using (var brush = new SolidBrush(MutedTextColor))
-          graphics.DrawString("n=" + entry.N, font, brush, lx + 12, ly);
-
-        labelIndex++;
       }
+
+      // 2. Подписи к истории под графиком, в одну или несколько строк.
+      //    Если записей больше, чем помещается, набор прореживается
+      //    равномерно, но выбранная запись показывается всегда.
+      int maxPerRow = Math.Max(1, (plot.Width - 8) / 58);
+      int maxRows = Math.Max(1, (bounds.Bottom - plot.Bottom - 16) / 16);
+      int capacity = maxPerRow * maxRows;
+
+      var labelIndices = new List<int>();
+      if (count <= capacity)
+      {
+        for (int i = 0; i < count; i++)
+          labelIndices.Add(i);
+      }
+      else
+      {
+        int stride = (int)Math.Ceiling((double)count / capacity);
+        for (int i = 0; i < count && labelIndices.Count < capacity; i += stride)
+          labelIndices.Add(i);
+
+        // Выбранную строку показываем обязательно: заменяем ближайшую метку.
+        if (data.PreviewIndex >= 0 && data.PreviewIndex < count &&
+            !labelIndices.Contains(data.PreviewIndex) && labelIndices.Count > 0)
+        {
+          int bestSlot = 0;
+          int bestDistance = int.MaxValue;
+          for (int slot = 0; slot < labelIndices.Count; slot++)
+          {
+            int distance = Math.Abs(labelIndices[slot] - data.PreviewIndex);
+            if (distance < bestDistance)
+            {
+              bestDistance = distance;
+              bestSlot = slot;
+            }
+          }
+          labelIndices[bestSlot] = data.PreviewIndex;
+        }
+
+        labelIndices.Sort();
+      }
+
+      using (var font = new Font("Segoe UI", 7.5f))
+      using (var textBrush = new SolidBrush(MutedTextColor))
+      {
+        for (int k = 0; k < labelIndices.Count; k++)
+        {
+          int historyIndex = labelIndices[k];
+          Color color = GetHistoryColor(historyIndex);
+
+          int row = k / maxPerRow;
+          int column = k % maxPerRow;
+          float lx = plot.Left + 4 + column * 58;
+          float ly = plot.Bottom + 18 + row * 16;
+
+          using (var swatch = new SolidBrush(color))
+            graphics.FillRectangle(swatch, lx, ly + 2, 9, 9);
+
+          graphics.DrawString("n=" + data.History[historyIndex].N,
+              font, textBrush, lx + 12, ly);
+        }
+      }
+    }
+
+    /// <summary>
+    /// Цвет линии/метки истории: первые цвета берутся из палитры,
+    /// остальные получаются равномерным вращением тона.
+    /// </summary>
+    private static Color GetHistoryColor(int index)
+    {
+      if (index < 0)
+        index = 0;
+      if (index < HistoryColors.Length)
+        return HistoryColors[index];
+
+      double hue = (index * 137.508) % 360.0;
+      return ColorFromHsv(hue, 0.65, 0.72);
+    }
+
+    private static Color ColorFromHsv(double hue, double saturation, double value)
+    {
+      double chroma = value * saturation;
+      double x = chroma * (1.0 - Math.Abs((hue / 60.0) % 2.0 - 1.0));
+      double m = value - chroma;
+
+      double r = 0, g = 0, b = 0;
+      if (hue < 60) { r = chroma; g = x; }
+      else if (hue < 120) { r = x; g = chroma; }
+      else if (hue < 180) { g = chroma; b = x; }
+      else if (hue < 240) { g = x; b = chroma; }
+      else if (hue < 300) { r = x; b = chroma; }
+      else { r = chroma; b = x; }
+
+      return Color.FromArgb(
+          (int)Math.Round((r + m) * 255.0),
+          (int)Math.Round((g + m) * 255.0),
+          (int)Math.Round((b + m) * 255.0));
     }
 
     private void DrawPartitions(
@@ -246,6 +342,15 @@ namespace SortingApp.Visualization
         Func<double, double> toPx, Func<double, double> toPy)
     {
       int n = data.N > 0 ? data.N : 1;
+
+      // Для Симпсона число отрезков обязательно чётное; приводим его
+      // ДО вычисления шага h, иначе границы парабол разъедутся с графиком.
+      if (data.Method == IntegralMethod.Simpson)
+      {
+        if (n < 2) n = 2;
+        if (n % 2 != 0) n++;
+      }
+
       double h = (data.B - data.A) / n;
 
       using (var fillBrush = new SolidBrush(Color.FromArgb(58, PartitionColor)))
@@ -335,9 +440,6 @@ namespace SortingApp.Visualization
         Func<double, double> toPx, Func<double, double> toPy,
         Brush fillBrush, Pen linePen, Brush nodeBrush)
     {
-      if (n % 2 != 0)
-        n--;
-
       if (n <= 300)
       {
         // Каждая пара отрезков заменяется параболой через три точки.

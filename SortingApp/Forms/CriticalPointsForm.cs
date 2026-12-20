@@ -9,7 +9,7 @@ using SortingApp.Numeric;
 
 namespace SortingApp.Forms
 {
-  public class MinimizationForm : Form
+  public class CriticalPointsForm : Form
   {
     // ================== Компоненты ==================
     private MenuStrip menuStrip;
@@ -23,15 +23,22 @@ namespace SortingApp.Forms
     // Данные
     private Func<double, double> _lastFunc;
     private double _lastA, _lastB;
-    private DichotomyResult _lastResult;
-    private int _currentStep = -1;
 
     // Критические точки и корни
     private List<CriticalPoint> _criticalPoints = new List<CriticalPoint>();
     private List<RootPoint> _roots = new List<RootPoint>();
-    private List<double> _detectedMinima = new List<double>();
     private bool _showCriticalPoints = true;
     private bool _showRoots = true;
+
+    // Глобальные экстремумы на всём отрезке [a; b]
+    private DichotomyResult _globalMin;
+    private DichotomyResult _globalMax;
+    private string _globalMinError = "";
+    private string _globalMaxError = "";
+
+    // Пошаговый просмотр итераций: 0 — все точки, 1 — минимум, 2 — максимум
+    private int _stepMode = 0;
+    private int _currentStep = 0;
 
     // Управление графиком
     private bool _isDragging = false;
@@ -40,7 +47,7 @@ namespace SortingApp.Forms
     private float _zoom = 1.0f;
 
     // ================== Конструктор ==================
-    public MinimizationForm()
+    public CriticalPointsForm()
     {
       InitializeUI();
     }
@@ -48,13 +55,14 @@ namespace SortingApp.Forms
     // ================== Построение UI ==================
     private void InitializeUI()
     {
-      Text = "Поиск минимума методом дихотомии";
+      Text = "Поиск критических точек методом дихотомии";
       Width = 1300;
       Height = 800;
       StartPosition = FormStartPosition.CenterScreen;
       MinimumSize = new Size(1000, 700);
       Font = new Font("Segoe UI", 9);
       DoubleBuffered = true;
+      KeyPreview = true;
 
       // ---------- MenuStrip ----------
       menuStrip = new MenuStrip();
@@ -67,23 +75,22 @@ namespace SortingApp.Forms
       fileMenu.DropDownItems.Add("Выход", null, (s, e) => Close());
 
       var actionMenu = new ToolStripMenuItem("Действия");
-      actionMenu.DropDownItems.Add("Рассчитать", null, Calculate);
+      actionMenu.DropDownItems.Add("Найти критические точки (Ctrl+R)", null, Calculate);
       actionMenu.DropDownItems.Add("Очистить", null, ClearAll);
       actionMenu.DropDownItems.Add(new ToolStripSeparator());
       actionMenu.DropDownItems.Add("Пример 1: x² - 4x + 3", null, (s, e) => SetExample(1));
       actionMenu.DropDownItems.Add("Пример 2: sin(x) + x²/10", null, (s, e) => SetExample(2));
       actionMenu.DropDownItems.Add("Пример 3: x⁴ - 3x³ + 2", null, (s, e) => SetExample(3));
       actionMenu.DropDownItems.Add("Пример 4: (x-1)² + sin(2x)", null, (s, e) => SetExample(4));
-      actionMenu.DropDownItems.Add("Пример 5: sin(x) [НЕ унимодальная]", null, (s, e) => SetExample(5));
+      actionMenu.DropDownItems.Add("Пример 5: sin(x) [много точек]", null, (s, e) => SetExample(5));
       actionMenu.DropDownItems.Add(new ToolStripSeparator());
-      actionMenu.DropDownItems.Add("🔴 Найти все критические точки", null, FindAllCriticalPoints);
       actionMenu.DropDownItems.Add("Скрыть/показать критические точки", null, (s, e) =>
       {
         _showCriticalPoints = !_showCriticalPoints;
         graphPanel.Invalidate();
       });
       actionMenu.DropDownItems.Add(new ToolStripSeparator());
-      actionMenu.DropDownItems.Add("🔵 Найти все корни (нули функции)", null, FindAllRoots);
+      actionMenu.DropDownItems.Add("Найти все корни (нули функции)", null, FindAllRoots);
       actionMenu.DropDownItems.Add("Скрыть/показать корни", null, (s, e) =>
       {
         _showRoots = !_showRoots;
@@ -97,29 +104,64 @@ namespace SortingApp.Forms
       viewMenu.DropDownItems.Add("Приблизить", null, (s, e) => ZoomIn());
       viewMenu.DropDownItems.Add("Отдалить", null, (s, e) => ZoomOut());
 
+      var stepsMenu = new ToolStripMenuItem("Итерации дихотомии");
+      stepsMenu.DropDownItems.Add("Показать итерации минимума",
+          null, (s, e) => SetStepMode(1));
+      stepsMenu.DropDownItems.Add("Показать итерации максимума",
+          null, (s, e) => SetStepMode(2));
+      stepsMenu.DropDownItems.Add(new ToolStripSeparator());
+      stepsMenu.DropDownItems.Add("Предыдущий шаг (←)",
+          null, (s, e) => StepPrevious());
+      stepsMenu.DropDownItems.Add("Следующий шаг (→)",
+          null, (s, e) => StepNext());
+      stepsMenu.DropDownItems.Add(new ToolStripSeparator());
+      stepsMenu.DropDownItems.Add("Показать все критические точки",
+          null, (s, e) => SetStepMode(0));
+      viewMenu.DropDownItems.Add(new ToolStripSeparator());
+      viewMenu.DropDownItems.Add(stepsMenu);
+
       var helpMenu = new ToolStripMenuItem("Справка");
       helpMenu.DropDownItems.Add("О методе", null, (s, e) =>
           MessageBox.Show(
               "МЕТОД ПОЛОВИННОГО ДЕЛЕНИЯ (ДИХОТОМИИ)\n\n" +
               "Задача:\n" +
-              "Найти локальный минимум f(x) на [a, b] с точностью ε.\n\n" +
+              "Найти все критические точки f(x) на (a; b)\n" +
+              "с точностью ε.\n\n" +
+              "Критическая точка — точка, где:\n" +
+              "• f'(x) = 0 (минимум, максимум или перегиб);\n" +
+              "• f'(x) не существует (излом).\n\n" +
               "Алгоритм:\n" +
-              "1. c = (a + b) / 2 — середина отрезка\n" +
-              "2. x1 = c - ε/4, x2 = c + ε/4\n" +
-              "3. Если f(x1) < f(x2) → b = x2, иначе a = x1\n" +
-              "4. Повторять, пока (b - a) > ε\n\n" +
+              "1. Отрезок [a; b] разбивается на N участков.\n" +
+              "2. По смене знака первой разности Δf\n" +
+              "   находится интервал с экстремумом.\n" +
+              "3. Интервал уточняется методом половинного\n" +
+              "   деления (дихотомии).\n" +
+              "4. Тип точки:\n" +
+              "   f' меняет − на + → минимум\n" +
+              "   f' меняет + на − → максимум\n" +
+              "   f'' меняет знак → перегиб\n\n" +
+              "ГЛОБАЛЬНЫЕ ЭКСТРЕМУМЫ:\n" +
+              "Дополнительно сравниваются значения во всех\n" +
+              "локальных экстремумах и на границах a и b.\n" +
+              "Показывается только глобальный минимум\n" +
+              "и глобальный максимум на [a; b].\n\n" +
+              "ПОШАГОВЫЙ ПРОСМОТР:\n" +
+              "Вид → Итерации дихотомии\n" +
+              "← / → — переключение шагов, Esc — выход\n\n" +
               "КРИТИЧЕСКИЕ ТОЧКИ:\n" +
-              "🔴 Красные — локальные минимумы\n" +
-              "🔵 Синие — локальные максимумы\n" +
-              "🟠 Оранжевые — точки перегиба\n\n" +
+              "min — локальные минимумы (красные)\n" +
+              "max — локальные максимумы (синие)\n" +
+              "inf — точки перегиба (оранжевые)\n" +
+              "◆ — глобальный минимум (зелёный)\n" +
+              "◆ — глобальный максимум (фиолетовый)\n\n" +
               "КОРНИ ФУНКЦИИ (переход через ноль):\n" +
-              "🟢 Зелёные ↗ — с минуса на плюс\n" +
-              "🟣 Малиновые ↘ — с плюса на минус\n\n" +
+              "зелёные ↗ — с минуса на плюс\n" +
+              "малиновые ↘ — с плюса на минус\n\n" +
               "УПРАВЛЕНИЕ:\n" +
               "• ЛКМ + движение — сдвиг графика\n" +
               "• Колёсико — масштаб\n" +
               "• ПКМ — сброс вида\n" +
-              "• Ctrl+R — Рассчитать",
+              "• Ctrl+R — найти критические точки",
               "О методе",
               MessageBoxButtons.OK,
               MessageBoxIcon.Information));
@@ -189,8 +231,8 @@ namespace SortingApp.Forms
         Text = "Поддерживается: + - * / ^ ( )\n" +
                  "sin cos tan exp log sqrt abs\n" +
                  "pi, e, x\n\n" +
-                 "⚠ Метод работает только\n" +
-                 "   для унимодальных функций",
+                 "Ищутся все критические точки\n" +
+                 "на отрезке [a, b]",
         Left = 10,
         Top = y,
         Width = 300,
@@ -207,14 +249,14 @@ namespace SortingApp.Forms
         Left = 10,
         Top = y,
         Width = 295,
-        Height = 180,
+        Height = 230,
         BorderStyle = BorderStyle.FixedSingle,
         BackColor = Color.FromArgb(245, 250, 255)
       };
 
       var lblResultTitle = new Label
       {
-        Text = "РЕЗУЛЬТАТ",
+        Text = "КРИТИЧЕСКИЕ ТОЧКИ",
         Left = 10,
         Top = 8,
         Width = 270,
@@ -229,26 +271,28 @@ namespace SortingApp.Forms
         Left = 10,
         Top = 30,
         Width = 275,
-        Height = 140,
+        Height = 192,
         Font = new Font("Consolas", 9),
         ForeColor = Color.FromArgb(0, 100, 0)
       };
       resultPanel.Controls.Add(lblResult);
 
       inputPanel.Controls.Add(resultPanel);
-      y += 190;
+      y += 240;
 
       // Легенда
       var lblLegend = new Label
       {
         Text = "ЛЕГЕНДА:\n" +
-                 "🔴 минимум    🔵 максимум\n" +
-                 "🟠 перегиб\n" +
-                 "🟢 ↗ (- → +)  🟣 ↘ (+ → -)",
+                 "min — локальный минимум (красный)\n" +
+                 "max — локальный максимум (синий)\n" +
+                 "inf — перегиб (оранжевый)\n" +
+                 "↗ / ↘ — корни функции\n" +
+                 "◆ — глобальный min / max",
         Left = 10,
         Top = y,
         Width = 300,
-        Height = 70,
+        Height = 95,
         ForeColor = Color.FromArgb(80, 80, 90),
         Font = new Font("Segoe UI", 8)
       };
@@ -275,6 +319,8 @@ namespace SortingApp.Forms
       graphPanel.MouseWheel += GraphPanel_MouseWheel;
       graphPanel.DoubleBuffered(true);
       Controls.Add(graphPanel);
+
+      KeyDown += CriticalPointsForm_KeyDown;
     }
 
     private void AddInputField(Panel parent, string label, ref int y,
@@ -305,7 +351,6 @@ namespace SortingApp.Forms
     // ================== Расчёт ==================
     private void Calculate(object sender, EventArgs e)
     {
-      _detectedMinima.Clear();
       _criticalPoints.Clear();
       _roots.Clear();
 
@@ -344,8 +389,28 @@ namespace SortingApp.Forms
       try
       {
         parser = new FunctionParser(txtFunction.Text);
-        double test = parser.Evaluate((a + b) / 2);
-        if (double.IsNaN(test) || double.IsInfinity(test))
+
+        // Проверяем не только середину: функция может быть не определена
+        // в одной точке (например, 1/x при x = 0), но существовать на
+        // остальном отрезке.
+        bool anyDefined = false;
+        for (int k = 0; k <= 8 && !anyDefined; k++)
+        {
+          double probe = a + (b - a) * k / 8.0;
+          double y;
+          try
+          {
+            y = parser.Evaluate(probe);
+          }
+          catch
+          {
+            continue;
+          }
+          if (!double.IsNaN(y) && !double.IsInfinity(y))
+            anyDefined = true;
+        }
+
+        if (!anyDefined)
           throw new Exception("Функция не определена на отрезке");
       }
       catch (Exception ex)
@@ -361,194 +426,37 @@ namespace SortingApp.Forms
         _lastFunc = func;
         _lastA = a;
         _lastB = b;
-        _lastResult = DichotomyMethod.FindMinimum(func, a, b, eps);
-        _currentStep = _lastResult.Steps.Count - 1;
 
-        _offsetX = 0;
-        _offsetY = 0;
-        _zoom = 1.0f;
+        _criticalPoints = DichotomyMethod.FindCriticalPoints(func, a, b, 2000, eps);
 
-        lblResult.Text =
-            $"x* = {_lastResult.XMin:F6}\n" +
-            $"f(x*) = {_lastResult.FMin:F6}\n" +
-            $"Итераций: {_lastResult.Iterations}\n" +
-            $"Точность: {_lastResult.FinalInterval:E3}";
-
-        graphPanel.Invalidate();
-        statusUpdate($"Расчёт завершён. Итераций: {_lastResult.Iterations}");
-      }
-      catch (NotUnimodalException ex)
-      {
-        string minimaList = "";
-        int showCount = Math.Min(ex.LocalMinima.Count, 10);
-        for (int i = 0; i < showCount; i++)
-        {
-          minimaList += $"  • x{i + 1} ≈ {ex.LocalMinima[i]:F4}\n";
-        }
-        if (ex.LocalMinima.Count > showCount)
-        {
-          minimaList += $"  ... и ещё {ex.LocalMinima.Count - showCount}\n";
-        }
-
-        int maxCount = 0;
-        if (ex.AllCriticalPoints != null)
-        {
-          foreach (var cp in ex.AllCriticalPoints)
-            if (cp.Type == CriticalPointType.Maximum) maxCount++;
-        }
-
-        var result = MessageBox.Show(
-            $"❌ ОШИБКА: ФУНКЦИЯ НЕ ЯВЛЯЕТСЯ УНИМОДАЛЬНОЙ!\n\n" +
-            $"На интервале [{a}; {b}] найдено:\n" +
-            $"  • {ex.LocalMinimaCount} локальных минимумов\n" +
-            $"  • {maxCount} локальных максимумов\n\n" +
-            $"Список минимумов:\n{minimaList}\n" +
-            $"⚠ Метод половинного деления работает ТОЛЬКО\n" +
-            $"для функций с ОДНИМ минимумом на отрезке.\n\n" +
-            $"Хотите увидеть все критические точки на графике?",
-
-            "Функция не унимодальна",
-            MessageBoxButtons.YesNo,
-            MessageBoxIcon.Error);
-
-        if (result == DialogResult.Yes)
-        {
-          _lastFunc = func;
-          _lastA = a;
-          _lastB = b;
-          _detectedMinima = new List<double>(ex.LocalMinima);
-          _criticalPoints = ex.AllCriticalPoints != null
-              ? new List<CriticalPoint>(ex.AllCriticalPoints)
-              : new List<CriticalPoint>();
-
-          _lastResult = new DichotomyResult
-          {
-            XMin = ex.LocalMinima.Count > 0 ? ex.LocalMinima[0] : (a + b) / 2,
-            FMin = ex.LocalMinima.Count > 0 ? func(ex.LocalMinima[0]) : func((a + b) / 2),
-            Iterations = 0,
-            FinalInterval = b - a,
-            Steps = new List<DichotomyIteration>
-                        {
-                            new DichotomyIteration
-                            {
-                                Number = 0,
-                                A = a, B = b,
-                                C = (a + b) / 2,
-                                X1 = a, X2 = b,
-                                F1 = func(a), F2 = func(b)
-                            }
-                        }
-          };
-          _currentStep = 0;
-
-          _offsetX = 0;
-          _offsetY = 0;
-          _zoom = 1.0f;
-
-          int minimaCount = 0, maximaCount = 0;
-          foreach (var cp in _criticalPoints)
-          {
-            if (cp.Type == CriticalPointType.Minimum) minimaCount++;
-            else if (cp.Type == CriticalPointType.Maximum) maximaCount++;
-          }
-
-          lblResult.Text =
-              $"⚠ Функция немонотонна\n" +
-              $"Минимумов: {minimaCount}\n" +
-              $"Максимумов: {maximaCount}\n" +
-              $"Всего критических точек: {_criticalPoints.Count}";
-
-          graphPanel.Invalidate();
-          statusUpdate($"⚠ Обнаружено {ex.LocalMinimaCount} минимумов");
-        }
-        else
-        {
-          _detectedMinima.Clear();
-          _criticalPoints.Clear();
-          _roots.Clear();
-          _lastFunc = null;
-          _lastResult = null;
-          _currentStep = -1;
-
-          lblResult.Text = "—";
-          graphPanel.Invalidate();
-        }
-      }
-      catch (Exception ex)
-      {
-        ShowError($"Ошибка расчёта:\n{ex.Message}");
-      }
-    }
-
-    // ================== Поиск критических точек ==================
-    private void FindAllCriticalPoints(object sender, EventArgs e)
-    {
-      _detectedMinima.Clear();
-      _criticalPoints.Clear();
-      _roots.Clear();
-
-      if (!TryParseDouble(txtA.Text, out double a))
-      {
-        ShowError("Параметр 'a' — не число!");
-        return;
-      }
-      if (!TryParseDouble(txtB.Text, out double b))
-      {
-        ShowError("Параметр 'b' — не число!");
-        return;
-      }
-      if (a >= b)
-      {
-        ShowError("Должно быть a < b!");
-        return;
-      }
-
-      FunctionParser parser;
-      try
-      {
-        parser = new FunctionParser(txtFunction.Text);
-      }
-      catch (Exception ex)
-      {
-        ShowError($"Ошибка в формуле: {ex.Message}");
-        return;
-      }
-
-      Func<double, double> func = x => parser.Evaluate(x);
-
-      try
-      {
-        _lastFunc = func;
-        _lastA = a;
-        _lastB = b;
-
-        _criticalPoints = DichotomyMethod.FindCriticalPoints(func, a, b, 2000);
-
-        foreach (var cp in _criticalPoints)
-        {
-          if (cp.Type == CriticalPointType.Minimum)
-            _detectedMinima.Add(cp.X);
-        }
-
-        _lastResult = new DichotomyResult
-        {
-          XMin = (a + b) / 2,
-          FMin = func((a + b) / 2),
-          Iterations = 0,
-          FinalInterval = b - a,
-          Steps = new List<DichotomyIteration>
-                    {
-                        new DichotomyIteration
-                        {
-                            Number = 0,
-                            A = a, B = b,
-                            C = (a + b) / 2,
-                            X1 = a, X2 = b,
-                            F1 = func(a), F2 = func(b)
-                        }
-                    }
-        };
+        // Глобальные экстремумы на всём отрезке [a; b].
+        // Их ищем отдельно: метод дихотомии сам по себе работает
+        // только на унимодальном участке, поэтому внутри сначала
+        // выделяются все такие участки.
+        _globalMin = null;
+        _globalMax = null;
+        _globalMinError = "";
+        _globalMaxError = "";
+        _stepMode = 0;
         _currentStep = 0;
+
+        try
+        {
+          _globalMin = DichotomyMethod.FindExtremum(func, a, b, eps, false);
+        }
+        catch (Exception ex)
+        {
+          _globalMinError = FirstLine(ex.Message);
+        }
+
+        try
+        {
+          _globalMax = DichotomyMethod.FindExtremum(func, a, b, eps, true);
+        }
+        catch (Exception ex)
+        {
+          _globalMaxError = FirstLine(ex.Message);
+        }
 
         _offsetX = 0;
         _offsetY = 0;
@@ -565,19 +473,62 @@ namespace SortingApp.Forms
           }
         }
 
-        lblResult.Text =
-            $"КРИТИЧЕСКИЕ ТОЧКИ\n" +
-            $"Минимумов: {minimaCount}\n" +
-            $"Максимумов: {maximaCount}\n" +
-            $"Перегибов: {inflectionCount}\n" +
-            $"Всего: {_criticalPoints.Count}";
+        string text;
+
+        if (_criticalPoints.Count == 0)
+        {
+          text =
+              "Критических точек на (a; b)\n" +
+              "не найдено: функция монотонна,\n" +
+              "постоянна или не имеет нулей\n" +
+              "производной на этом отрезке.\n\n";
+        }
+        else
+        {
+          text =
+              $"Итого {_criticalPoints.Count}: " +
+              $"min {minimaCount}, max {maximaCount}, " +
+              $"inf {inflectionCount}\n\n";
+
+          int showMax = Math.Min(_criticalPoints.Count, 3);
+          for (int i = 0; i < showMax; i++)
+          {
+            var cp = _criticalPoints[i];
+            string mark = cp.Type == CriticalPointType.Minimum ? "min"
+                        : cp.Type == CriticalPointType.Maximum ? "max"
+                        : "inf";
+            text += $"{mark}: x={cp.X:F5}, f={cp.F:F5}\n";
+          }
+          if (_criticalPoints.Count > showMax)
+            text += $"... и ещё {_criticalPoints.Count - showMax}\n";
+
+          text += "\n";
+        }
+
+        text += "ГЛОБАЛЬНЫЕ ЭКСТРЕМУМЫ:\n";
+        text += FormatGlobalLine("min", _globalMin);
+        text += FormatGlobalLine("max", _globalMax);
+
+        lblResult.Text = text;
+
+        string status = $"Найдено {_criticalPoints.Count} критических точек";
+
+        if (_globalMin != null)
+          status += $"; глоб. min f={_globalMin.FExtremum:F4}";
+        if (_globalMax != null)
+          status += $"; глоб. max f={_globalMax.FExtremum:F4}";
+
+        if ((_globalMin == null && !string.IsNullOrEmpty(_globalMinError)) ||
+            (_globalMax == null && !string.IsNullOrEmpty(_globalMaxError)))
+          status += "; глобальный экстремум может не существовать";
+
+        statusUpdate(status);
 
         graphPanel.Invalidate();
-        statusUpdate($"Найдено {_criticalPoints.Count} критических точек");
       }
       catch (Exception ex)
       {
-        ShowError($"Ошибка поиска:\n{ex.Message}");
+        ShowError($"Ошибка расчёта:\n{ex.Message}");
       }
     }
 
@@ -586,7 +537,7 @@ namespace SortingApp.Forms
     {
       _roots.Clear();
       _criticalPoints.Clear();
-      _detectedMinima.Clear();
+      ResetGlobalExtrema();
 
       if (!TryParseDouble(txtA.Text, out double a))
       {
@@ -624,26 +575,6 @@ namespace SortingApp.Forms
         _lastB = b;
 
         _roots = RootFinder.FindRoots(func, a, b, 1e-8, 2000);
-
-        _lastResult = new DichotomyResult
-        {
-          XMin = (a + b) / 2,
-          FMin = func((a + b) / 2),
-          Iterations = 0,
-          FinalInterval = b - a,
-          Steps = new List<DichotomyIteration>
-                    {
-                        new DichotomyIteration
-                        {
-                            Number = 0,
-                            A = a, B = b,
-                            C = (a + b) / 2,
-                            X1 = a, X2 = b,
-                            F1 = func(a), F2 = func(b)
-                        }
-                    }
-        };
-        _currentStep = 0;
 
         _offsetX = 0;
         _offsetY = 0;
@@ -684,7 +615,118 @@ namespace SortingApp.Forms
 
     private void statusUpdate(string text)
     {
-      Text = $"Поиск минимума методом дихотомии — {text}";
+      Text = $"Поиск критических точек методом дихотомии — {text}";
+    }
+
+    /// <summary>
+    /// Две строки про глобальный экстремум для панели результата.
+    /// </summary>
+    private string FormatGlobalLine(string prefix, DichotomyResult result)
+    {
+      if (result == null)
+        return $"{prefix}: не существует\n";
+
+      string tail = result.AtBoundary
+          ? "(граница)"
+          : $"итер. {result.Iterations}";
+
+      return $"{prefix}: x={result.XExtremum:F5}\n" +
+             $"     f={result.FExtremum:F5} {tail}\n";
+    }
+
+    /// <summary>Первая строка многострочного сообщения об ошибке.</summary>
+    private static string FirstLine(string text)
+    {
+      if (string.IsNullOrEmpty(text)) return "";
+
+      int index = text.IndexOf('\n');
+      string line = index >= 0 ? text.Substring(0, index) : text;
+      return line.Trim();
+    }
+
+    // ================== Пошаговый просмотр итераций ==================
+    private void ResetGlobalExtrema()
+    {
+      _globalMin = null;
+      _globalMax = null;
+      _globalMinError = "";
+      _globalMaxError = "";
+      _stepMode = 0;
+      _currentStep = 0;
+    }
+
+    private void SetStepMode(int mode)
+    {
+      if (mode == 1 && _globalMin == null)
+      {
+        ShowError("Глобальный минимум не найден.\n" +
+                  (_globalMinError != ""
+                      ? _globalMinError
+                      : "Сначала выполните расчёт."));
+        return;
+      }
+
+      if (mode == 2 && _globalMax == null)
+      {
+        ShowError("Глобальный максимум не найден.\n" +
+                  (_globalMaxError != ""
+                      ? _globalMaxError
+                      : "Сначала выполните расчёт."));
+        return;
+      }
+
+      _stepMode = mode;
+      _currentStep = 0;
+
+      graphPanel.Invalidate();
+    }
+
+    private DichotomyResult CurrentStepResult()
+    {
+      return _stepMode == 1 ? _globalMin
+           : _stepMode == 2 ? _globalMax
+           : null;
+    }
+
+    private void StepPrevious()
+    {
+      var result = CurrentStepResult();
+      if (result == null || result.Steps.Count == 0) return;
+
+      if (_currentStep > 0) _currentStep--;
+      graphPanel.Invalidate();
+    }
+
+    private void StepNext()
+    {
+      var result = CurrentStepResult();
+      if (result == null || result.Steps.Count == 0) return;
+
+      if (_currentStep < result.Steps.Count - 1) _currentStep++;
+      graphPanel.Invalidate();
+    }
+
+    private void CriticalPointsForm_KeyDown(object sender, KeyEventArgs e)
+    {
+      // Не перехватываем стрелки, когда пользователь редактирует поле.
+      if (ActiveControl is TextBox) return;
+      if (_stepMode == 0) return;
+
+      if (e.KeyCode == Keys.Left)
+      {
+        StepPrevious();
+        e.Handled = true;
+      }
+      else if (e.KeyCode == Keys.Right)
+      {
+        StepNext();
+        e.Handled = true;
+      }
+      else if (e.KeyCode == Keys.Escape)
+      {
+        SetStepMode(0);
+        e.Handled = true;
+      }
     }
 
     private void ShowError(string text)
@@ -706,11 +748,9 @@ namespace SortingApp.Forms
       txtFunction.Text = "x*x - 4*x + 3";
       lblResult.Text = "—";
       _lastFunc = null;
-      _lastResult = null;
-      _currentStep = -1;
-      _detectedMinima.Clear();
       _criticalPoints.Clear();
       _roots.Clear();
+      ResetGlobalExtrema();
       _offsetX = 0;
       _offsetY = 0;
       _zoom = 1.0f;
@@ -969,20 +1009,18 @@ namespace SortingApp.Forms
 
       if (plotW < 50 || plotH < 50) return;
 
-      if (_lastFunc == null || _lastResult == null)
+      if (_lastFunc == null)
       {
         using (var font = new Font("Segoe UI", 12))
         using (var brush = new SolidBrush(Color.Gray))
         {
-          var text = "Введите параметры и нажмите «Рассчитать»";
+          var text = "Введите параметры и нажмите «Найти критические точки»";
           var size = g.MeasureString(text, font);
           g.DrawString(text, font, brush,
               (W - size.Width) / 2, (H - size.Height) / 2);
         }
         return;
       }
-
-      var currentStep = _lastResult.Steps[0];
 
       double xMin = _lastA;
       double xMax = _lastB;
@@ -1111,23 +1149,6 @@ namespace SortingApp.Forms
         }
       }
 
-      // Текущий отрезок
-      bool hasCritical = _criticalPoints != null && _criticalPoints.Count > 2;
-      if (!hasCritical)
-      {
-        float ax = toPx(currentStep.A);
-        float bx = toPx(currentStep.B);
-        using (var brush = new SolidBrush(Color.FromArgb(40, Color.DodgerBlue)))
-        {
-          g.FillRectangle(brush, ax, padTop, bx - ax, plotH);
-        }
-        using (var pen = new Pen(Color.DodgerBlue, 2) { DashStyle = DashStyle.Dash })
-        {
-          g.DrawLine(pen, ax, padTop, ax, padTop + plotH);
-          g.DrawLine(pen, bx, padTop, bx, padTop + plotH);
-        }
-      }
-
       // Функция
       using (var pen = new Pen(Color.FromArgb(70, 130, 200), 2.5f))
       {
@@ -1219,7 +1240,7 @@ namespace SortingApp.Forms
         using (var brush = new SolidBrush(Color.FromArgb(30, 30, 40)))
         using (var bgBrush = new SolidBrush(Color.FromArgb(240, Color.White)))
         {
-          string text = $"🔴 {minimaCount}   🔵 {maximaCount}   🟠 {inflectionCount}";
+          string text = $"min: {minimaCount}   max: {maximaCount}   inf: {inflectionCount}";
           var size = g.MeasureString(text, font);
           g.FillRectangle(bgBrush, padLeft + 10, padTop + 10,
               size.Width + 12, size.Height + 8);
@@ -1288,39 +1309,262 @@ namespace SortingApp.Forms
         }
       }
 
-      // Одиночный минимум
-      if (!hasCritical)
-      {
-        float pxMin = toPx(_lastResult.XMin);
-        float pyMin = toPy(_lastResult.FMin);
+      // Глобальные экстремумы и пошаговый просмотр итераций
+      DrawGlobalExtrema(g, toPx, toPy, padLeft, padTop, plotW, plotH);
 
-        using (var glow = new SolidBrush(Color.FromArgb(60, Color.Red)))
-          g.FillEllipse(glow, pxMin - 15, pyMin - 15, 30, 30);
-
-        using (var brush = new SolidBrush(Color.Red))
-          g.FillEllipse(brush, pxMin - 8, pyMin - 8, 16, 16);
-
-        using (var pen = new Pen(Color.White, 2))
-          g.DrawEllipse(pen, pxMin - 8, pyMin - 8, 16, 16);
-
-        using (var font = new Font("Segoe UI", 9, FontStyle.Bold))
-        using (var brush = new SolidBrush(Color.DarkRed))
-        using (var bgBrush = new SolidBrush(Color.FromArgb(220, Color.White)))
-        {
-          string text = $"({_lastResult.XMin:F4}; {_lastResult.FMin:F4})";
-          var size = g.MeasureString(text, font);
-          g.FillRectangle(bgBrush, pxMin + 15, pyMin - 25,
-              size.Width + 6, size.Height + 2);
-          g.DrawString(text, font, brush, pxMin + 18, pyMin - 24);
-        }
-      }
+      if (_stepMode != 0)
+        DrawStepOverlay(g, toPx, toPy, padLeft, padTop, plotW, plotH);
 
       // Информация внизу
       using (var font = new Font("Segoe UI", 9))
       using (var brush = new SolidBrush(fgColor))
       {
-        string info = $"Zoom: {_zoom:F2}x  |  ЛКМ — сдвиг  |  Колёсико — масштаб  |  ПКМ — сброс";
+        string info = _stepMode != 0
+            ? "← / → — шаги, Esc — все критические точки  |  ЛКМ — сдвиг  |  Колёсико — масштаб  |  ПКМ — сброс"
+            : $"Zoom: {_zoom:F2}x  |  ЛКМ — сдвиг  |  Колёсико — масштаб  |  ПКМ — сброс";
         g.DrawString(info, font, brush, padLeft, H - 25);
+      }
+    }
+
+    // ================== Глобальные экстремумы на графике ==================
+    private void DrawGlobalExtrema(
+        Graphics g,
+        Func<double, float> toPx,
+        Func<double, float> toPy,
+        int padLeft, int padTop, int plotW, int plotH)
+    {
+      DrawGlobalMarker(g, _globalMin, "◆ ГЛОБ. MIN",
+          Color.FromArgb(0, 140, 60),
+          toPx, toPy, padLeft, padTop, plotW, plotH);
+
+      DrawGlobalMarker(g, _globalMax, "◆ ГЛОБ. MAX",
+          Color.FromArgb(130, 40, 170),
+          toPx, toPy, padLeft, padTop, plotW, plotH);
+    }
+
+    private void DrawGlobalMarker(
+        Graphics g,
+        DichotomyResult result,
+        string label,
+        Color color,
+        Func<double, float> toPx,
+        Func<double, float> toPy,
+        int padLeft, int padTop, int plotW, int plotH)
+    {
+      if (result == null) return;
+
+      float px = toPx(result.XExtremum);
+      float py = toPy(result.FExtremum);
+
+      if (float.IsNaN(px) || float.IsNaN(py)) return;
+      if (py < padTop - 80 || py > padTop + plotH + 80) return;
+
+      PointF[] diamond =
+      {
+        new PointF(px, py - 9),
+        new PointF(px + 9, py),
+        new PointF(px, py + 9),
+        new PointF(px - 9, py)
+      };
+
+      using (var fill = new SolidBrush(color))
+        g.FillPolygon(fill, diamond);
+
+      using (var pen = new Pen(Color.White, 2f))
+        g.DrawPolygon(pen, diamond);
+
+      using (var pen = new Pen(color, 2f))
+        g.DrawPolygon(pen, diamond);
+
+      // При пошаговом просмотре подписи глобальных точек убираем:
+      // они перекрываются с панелью итераций в углу графика.
+      if (_stepMode != 0) return;
+
+      string text =
+          $"{label}: ({result.XExtremum:F4}; {result.FExtremum:F4})";
+
+      using (var font = new Font("Segoe UI", 8.5f, FontStyle.Bold))
+      using (var brush = new SolidBrush(color))
+      using (var bg = new SolidBrush(Color.FromArgb(238, Color.White)))
+      using (var border = new Pen(color, 1f))
+      {
+        var size = g.MeasureString(text, font);
+
+        float tx = px + 14;
+        if (tx + size.Width + 8 > padLeft + plotW)
+          tx = px - size.Width - 14;
+
+        float ty = py - size.Height - 12;
+        if (ty < padTop + 4)
+          ty = py + 12;
+        if (ty + size.Height + 4 > padTop + plotH)
+          ty = py - size.Height - 4;
+
+        g.FillRectangle(bg, tx - 4, ty - 2,
+            size.Width + 8, size.Height + 4);
+        g.DrawRectangle(border, tx - 4, ty - 2,
+            size.Width + 8, size.Height + 4);
+        g.DrawString(text, font, brush, tx, ty);
+      }
+    }
+
+    // ================== Пошаговый просмотр на графике ==================
+    private void DrawStepOverlay(
+        Graphics g,
+        Func<double, float> toPx,
+        Func<double, float> toPy,
+        int padLeft, int padTop, int plotW, int plotH)
+    {
+      var result = CurrentStepResult();
+      if (result == null || result.Steps.Count == 0) return;
+
+      int index = Math.Max(0,
+          Math.Min(_currentStep, result.Steps.Count - 1));
+      var step = result.Steps[index];
+
+      Color color = _stepMode == 1
+          ? Color.FromArgb(0, 140, 60)
+          : Color.FromArgb(130, 40, 170);
+
+      float ax = toPx(step.A);
+      float bx = toPx(step.B);
+      if (ax > bx)
+      {
+        float temp = ax;
+        ax = bx;
+        bx = temp;
+      }
+
+      using (var band = new SolidBrush(Color.FromArgb(30, color)))
+        g.FillRectangle(band, ax, padTop,
+            Math.Max(1f, bx - ax), plotH);
+
+      using (var pen = new Pen(Color.FromArgb(140, color), 1.5f))
+      {
+        pen.DashStyle = DashStyle.Dash;
+        g.DrawLine(pen, ax, padTop, ax, padTop + plotH);
+        g.DrawLine(pen, bx, padTop, bx, padTop + plotH);
+      }
+
+      DrawStepDot(g, toPx(step.X1), toPy(step.F1),
+          "x₁", Color.OrangeRed);
+      DrawStepDot(g, toPx(step.X2), toPy(step.F2),
+          "x₂", Color.OrangeRed);
+
+      double fc = SafeEvalForm(step.C);
+      if (!double.IsNaN(fc))
+        DrawStepDot(g, toPx(step.C), toPy(fc), "C", Color.DimGray);
+
+      string title = _stepMode == 1
+          ? "ИТЕРАЦИИ: ГЛОБАЛЬНЫЙ МИНИМУМ"
+          : "ИТЕРАЦИИ: ГЛОБАЛЬНЫЙ МАКСИМУМ";
+
+      string line1 = result.AtBoundary
+          ? "Экстремум на границе отрезка"
+          : step.Number == 0
+              ? result.Iterations == 0
+                  ? (string.IsNullOrEmpty(step.Comment)
+                      ? "Единственный шаг"
+                      : step.Comment)
+                  : $"Исходный отрезок (шагов: {result.Iterations})"
+              : $"Шаг {step.Number} из {result.Iterations}";
+      string line2 = $"A = {step.A:F6}    B = {step.B:F6}";
+      string line3 = $"C = {step.C:F6}    |B − A| = {step.Interval:E3}";
+
+      string line4 = string.IsNullOrEmpty(step.Comment)
+          ? ""
+          : $"«{step.Comment}»";
+
+      using (var titleFont = new Font("Segoe UI", 9, FontStyle.Bold))
+      using (var font = new Font("Consolas", 8.5f))
+      using (var hintFont = new Font("Segoe UI", 7.5f, FontStyle.Italic))
+      using (var titleBrush = new SolidBrush(color))
+      using (var textBrush = new SolidBrush(Color.FromArgb(60, 60, 60)))
+      using (var hintBrush = new SolidBrush(Color.Gray))
+      using (var bg = new SolidBrush(Color.FromArgb(242, Color.White)))
+      using (var border = new Pen(color, 1.5f))
+      {
+        float width = 0;
+        width = Math.Max(width, g.MeasureString(title, titleFont).Width);
+        width = Math.Max(width, g.MeasureString(line1, font).Width);
+        width = Math.Max(width, g.MeasureString(line2, font).Width);
+        width = Math.Max(width, g.MeasureString(line3, font).Width);
+        if (line4 != "")
+          width = Math.Max(width, g.MeasureString(line4, font).Width);
+
+        string hint = "← / → — шаги, Esc — выход";
+        width = Math.Max(width, g.MeasureString(hint, hintFont).Width);
+
+        float boxW = width + 22;
+        float boxX = padLeft + plotW - boxW - 10;
+
+        float titleH = g.MeasureString(title, titleFont).Height;
+        float textH = g.MeasureString(line1, font).Height;
+        float hintH = g.MeasureString(hint, hintFont).Height;
+
+        int textLines = line4 == "" ? 3 : 4;
+        float boxH = titleH + textH * textLines + hintH + 20;
+        float boxY = padTop + plotH - boxH - 10;
+
+        g.FillRectangle(bg, boxX, boxY, boxW, boxH);
+        g.DrawRectangle(border, boxX, boxY, boxW, boxH);
+
+        float ty = boxY + 7;
+
+        g.DrawString(title, titleFont, titleBrush, boxX + 10, ty);
+        ty += titleH + 2;
+
+        g.DrawString(line1, font, textBrush, boxX + 10, ty);
+        ty += textH;
+
+        g.DrawString(line2, font, textBrush, boxX + 10, ty);
+        ty += textH;
+
+        g.DrawString(line3, font, textBrush, boxX + 10, ty);
+        ty += textH;
+
+        if (line4 != "")
+        {
+          g.DrawString(line4, font, textBrush, boxX + 10, ty);
+          ty += textH;
+        }
+
+        g.DrawString(hint, hintFont, hintBrush, boxX + 10, ty);
+      }
+    }
+
+    private void DrawStepDot(
+        Graphics g, float px, float py, string label, Color color)
+    {
+      if (float.IsNaN(px) || float.IsNaN(py)) return;
+
+      using (var brush = new SolidBrush(color))
+        g.FillEllipse(brush, px - 4, py - 4, 8, 8);
+
+      using (var pen = new Pen(Color.White, 1.5f))
+        g.DrawEllipse(pen, px - 4, py - 4, 8, 8);
+
+      using (var font = new Font("Segoe UI", 7, FontStyle.Bold))
+      using (var brush = new SolidBrush(color))
+      {
+        g.DrawString(label, font, brush, px + 5, py - 14);
+      }
+    }
+
+    private double SafeEvalForm(double x)
+    {
+      if (_lastFunc == null) return double.NaN;
+
+      try
+      {
+        double y = _lastFunc(x);
+        if (double.IsNaN(y) || double.IsInfinity(y))
+          return double.NaN;
+        return y;
+      }
+      catch
+      {
+        return double.NaN;
       }
     }
 
