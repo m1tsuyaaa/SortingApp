@@ -5,12 +5,14 @@ namespace SortingApp.Numeric
 {
   /// <summary>
   /// Парсер математических выражений.
-  /// Поддерживает: + - * / ^ ( ) |...| sin cos tan exp log sqrt abs pi e x
+  /// Поддерживает: + - * / ^ ( ) |...| sin cos tan exp log sqrt abs pi e x y
   /// </summary>
   public class FunctionParser
   {
     private readonly string _expression;
     private int _pos;
+    private double _xValue;
+    private double _yValue;
 
     public FunctionParser(string expression)
     {
@@ -23,10 +25,19 @@ namespace SortingApp.Numeric
           .ToLower();
     }
 
+    /// <summary>Вычисляет выражение одной переменной x.</summary>
     public double Evaluate(double x)
     {
+      return Evaluate(x, 0.0);
+    }
+
+    /// <summary>Вычисляет выражение двух переменных x и y.</summary>
+    public double Evaluate(double x, double y)
+    {
       _pos = 0;
-      double result = ParseExpression(x);
+      _xValue = x;
+      _yValue = y;
+      double result = ParseExpression();
 
       if (_pos < _expression.Length)
         throw new Exception($"Не удалось разобрать выражение около позиции {_pos}");
@@ -35,34 +46,34 @@ namespace SortingApp.Numeric
     }
 
     // expression = term (('+' | '-') term)*
-    private double ParseExpression(double x)
+    private double ParseExpression()
     {
-      double result = ParseTerm(x);
+      double result = ParseTerm();
 
       while (_pos < _expression.Length)
       {
         char c = _expression[_pos];
-        if (c == '+') { _pos++; result += ParseTerm(x); }
-        else if (c == '-') { _pos++; result -= ParseTerm(x); }
+        if (c == '+') { _pos++; result += ParseTerm(); }
+        else if (c == '-') { _pos++; result -= ParseTerm(); }
         else break;
       }
 
       return result;
     }
 
-    // term = factor (('*' | '/') factor)*
-    private double ParseTerm(double x)
+    // term = unary (('*' | '/') unary)*
+    private double ParseTerm()
     {
-      double result = ParseFactor(x);
+      double result = ParseUnary();
 
       while (_pos < _expression.Length)
       {
         char c = _expression[_pos];
-        if (c == '*') { _pos++; result *= ParseFactor(x); }
+        if (c == '*') { _pos++; result *= ParseUnary(); }
         else if (c == '/')
         {
           _pos++;
-          double divisor = ParseFactor(x);
+          double divisor = ParseUnary();
           if (System.Math.Abs(divisor) < 1e-15)
             throw new DivideByZeroException("Деление на ноль");
           result /= divisor;
@@ -73,35 +84,36 @@ namespace SortingApp.Numeric
       return result;
     }
 
-    // factor = unary ('^' factor)?
-    private double ParseFactor(double x)
+    // unary = ('-' | '+') unary | power
+    // Унарный минус слабее возведения в степень: -x^2 = -(x^2).
+    private double ParseUnary()
     {
-      double baseValue = ParseUnary(x);
+      if (_pos < _expression.Length)
+      {
+        char c = _expression[_pos];
+        if (c == '-') { _pos++; return -ParseUnary(); }
+        if (c == '+') { _pos++; return ParseUnary(); }
+      }
+      return ParsePower();
+    }
+
+    // power = primary ('^' unary)?  — правоассоциативно, показатель может иметь знак.
+    private double ParsePower()
+    {
+      double baseValue = ParsePrimary();
 
       if (_pos < _expression.Length && _expression[_pos] == '^')
       {
         _pos++;
-        double exponent = ParseFactor(x);
+        double exponent = ParseUnary();
         return System.Math.Pow(baseValue, exponent);
       }
 
       return baseValue;
     }
 
-    // unary = ('-' | '+')? primary
-    private double ParseUnary(double x)
-    {
-      if (_pos < _expression.Length)
-      {
-        char c = _expression[_pos];
-        if (c == '-') { _pos++; return -ParseUnary(x); }
-        if (c == '+') { _pos++; return ParseUnary(x); }
-      }
-      return ParsePrimary(x);
-    }
-
-    // primary = number | 'x' | '(' expression ')' | '|' expression '|' | func '(' expression ')'
-    private double ParsePrimary(double x)
+    // primary = number | 'x' | 'y' | '(' expression ')' | '|' expression '|' | func '(' expression ')'
+    private double ParsePrimary()
     {
       if (_pos >= _expression.Length)
         throw new Exception("Неожиданный конец выражения");
@@ -112,7 +124,7 @@ namespace SortingApp.Numeric
       if (c == '|')
       {
         _pos++;
-        double result = ParseExpression(x);
+        double result = ParseExpression();
         if (_pos >= _expression.Length || _expression[_pos] != '|')
           throw new Exception("Не закрыт модуль |");
         _pos++;
@@ -123,30 +135,36 @@ namespace SortingApp.Numeric
       if (c == '(')
       {
         _pos++;
-        double result = ParseExpression(x);
+        double result = ParseExpression();
         if (_pos >= _expression.Length || _expression[_pos] != ')')
           throw new Exception("Не закрыта скобка");
         _pos++;
         return result;
       }
 
-      // Переменная x
+      // Переменные x и y
       if (c == 'x')
       {
         _pos++;
-        return x;
+        return _xValue;
+      }
+
+      if (c == 'y')
+      {
+        _pos++;
+        return _yValue;
       }
 
       // Константы и функции.
       // Важно: функции проверяются раньше константы e, иначе exp(x)
       // ошибочно разбирается как e * xp(x).
-      if (MatchWord("sin")) return ParseFuncArg(x, System.Math.Sin);
-      if (MatchWord("cos")) return ParseFuncArg(x, System.Math.Cos);
-      if (MatchWord("tan")) return ParseFuncArg(x, System.Math.Tan);
-      if (MatchWord("exp")) return ParseFuncArg(x, System.Math.Exp);
-      if (MatchWord("log")) return ParseFuncArg(x, System.Math.Log);
-      if (MatchWord("sqrt")) return ParseFuncArg(x, System.Math.Sqrt);
-      if (MatchWord("abs")) return ParseFuncArg(x, System.Math.Abs);
+      if (MatchWord("sin")) return ParseFuncArg(System.Math.Sin);
+      if (MatchWord("cos")) return ParseFuncArg(System.Math.Cos);
+      if (MatchWord("tan")) return ParseFuncArg(System.Math.Tan);
+      if (MatchWord("exp")) return ParseFuncArg(System.Math.Exp);
+      if (MatchWord("log")) return ParseFuncArg(System.Math.Log);
+      if (MatchWord("sqrt")) return ParseFuncArg(System.Math.Sqrt);
+      if (MatchWord("abs")) return ParseFuncArg(System.Math.Abs);
 
       if (MatchWord("pi")) return System.Math.PI;
       if (c == 'e') { _pos++; return System.Math.E; }
@@ -166,13 +184,13 @@ namespace SortingApp.Numeric
       return true;
     }
 
-    private double ParseFuncArg(double x, Func<double, double> func)
+    private double ParseFuncArg(Func<double, double> func)
     {
       if (_pos >= _expression.Length || _expression[_pos] != '(')
         throw new Exception("Ожидалась '(' после функции");
 
       _pos++;
-      double arg = ParseExpression(x);
+      double arg = ParseExpression();
 
       if (_pos >= _expression.Length || _expression[_pos] != ')')
         throw new Exception("Не закрыта скобка функции");

@@ -76,6 +76,9 @@
     <Compile Include="Forms\MainForm.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Forms\CoordinateDescentForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="Forms\CriticalPointsForm.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -94,6 +97,7 @@
     <Compile Include="Forms\TaskSelectionForm.cs">
       <SubType>Form</SubType>
     </Compile>
+    <Compile Include="Numeric\CoordinateDescentSolver.cs" />
     <Compile Include="Numeric\DichotomyMethod.cs" />
     <Compile Include="Numeric\FunctionParser.cs" />
     <Compile Include="Numeric\IntegralSolver.cs" />
@@ -116,6 +120,7 @@
     <Compile Include="Services\SortService.cs" />
     <Compile Include="Services\ValidationService.cs" />
     <Compile Include="Visualization\ColorPalette.cs" />
+    <Compile Include="Visualization\CoordinateDescentVisualizer.cs" />
     <Compile Include="Visualization\IntegralVisualizer.cs" />
     <Compile Include="Visualization\LeastSquaresVisualizer.cs" />
     <Compile Include="Visualization\SortVisualizer.cs" />

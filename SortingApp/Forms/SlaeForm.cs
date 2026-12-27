@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
+using System.Threading;
 using System.Windows.Forms;
 using System.Threading.Tasks;
 using SortingApp.Numeric;
@@ -19,6 +20,7 @@ namespace SortingApp.Forms
     // ================== Компоненты ==================
     private MenuStrip _menuStrip;
     private ToolStripMenuItem _miCalculate;
+    private ToolStripMenuItem _miCancel;
 
     private NumericUpDown _nudSize;
     private TextBox _txtMin;
@@ -55,12 +57,14 @@ namespace SortingApp.Forms
     private bool _updatingGrid;
     private bool _updatingOutput;
     private bool _isCalculating;
+    private CancellationTokenSource _calculationCts;
     private string _dataNote = string.Empty;
 
     // ================== Конструктор ==================
     public SlaeForm()
     {
       InitializeUI();
+      FormClosing += SlaeForm_FormClosing;
 
       // Начальный пример: система 3×3 с решением X = (1; -2; 3).
       double[,] a =
@@ -598,6 +602,11 @@ namespace SortingApp.Forms
       _miCalculate = new ToolStripMenuItem("Рассчитать", null, Calculate,
           Keys.Control | Keys.R);
       calcMenu.DropDownItems.Add(_miCalculate);
+      calcMenu.DropDownItems.Add(new ToolStripSeparator());
+      _miCancel = new ToolStripMenuItem("Остановить расчёт",
+          null, CancelCalculation);
+      _miCancel.Enabled = false;
+      calcMenu.DropDownItems.Add(_miCancel);
       _menuStrip.Items.Add(calcMenu);
 
       var helpMenu = new ToolStripMenuItem("Справка");
@@ -610,8 +619,11 @@ namespace SortingApp.Forms
               "• Гаусса — исключение с выбором главного элемента\n" +
               "  по столбцу и обратная подстановка;\n" +
               "• Жордана — Гаусса — приведение матрицы к единичной;\n" +
-              "• Крамера — x_i = det(A_i) / det(A), определители\n" +
-              "  вычисляются методом Гаусса с выбором главного элемента.\n\n" +
+              "• Крамера — x_i = det(A_i) / det(A); определители\n" +
+              "  считаются по определению перебором всех N! перестановок.\n" +
+              "  Это базовая версия метода: при больших N объём работы\n" +
+              "  растёт факториально, и расчёт может идти очень долго.\n" +
+              "  Такой расчёт можно прервать: Расчёт → Остановить расчёт.\n\n" +
               "Для каждого выбранного метода расчёт выполняется\n" +
               "асинхронно; выводятся время, определитель, невязка\n" +
               "max|A·X + B| и вектор X.\n\n" +
@@ -909,16 +921,23 @@ namespace SortingApp.Forms
       ResetResults();
       _isCalculating = true;
       _miCalculate.Enabled = false;
+      _miCancel.Enabled = true;
       _nudSize.Enabled = false;
       _gridInput.ReadOnly = true;
       UseWaitCursor = true;
-      _lblStatus.Text = "Выполняется расчёт...";
+      _lblStatus.Text = methods.Contains(SlaeMethod.Cramer)
+          ? "Выполняется расчёт... Метод Крамера перебирает N! перестановок " +
+            "и при больших N может считаться долго (Расчёт → Остановить расчёт)."
+          : "Выполняется расчёт...";
+
+      _calculationCts = new CancellationTokenSource();
+      CancellationToken cancellationToken = _calculationCts.Token;
 
       try
       {
         var tasks = new List<Task<SlaeResult>>();
         foreach (SlaeMethod method in methods)
-          tasks.Add(SolveAsync(a, b, method));
+          tasks.Add(SolveAsync(a, b, method, cancellationToken));
 
         SlaeResult[] results = await Task.WhenAll(tasks);
         if (IsDisposed || !IsHandleCreated)
@@ -953,6 +972,14 @@ namespace SortingApp.Forms
         _lblStatus.Text = (_dataNote.Length > 0 ? _dataNote + "\n" : "") +
             summary;
       }
+      catch (OperationCanceledException)
+      {
+        if (!IsDisposed)
+        {
+          ResetResults();
+          _lblStatus.Text = "Расчёт отменён.";
+        }
+      }
       catch (Exception ex)
       {
         if (!IsDisposed)
@@ -968,9 +995,15 @@ namespace SortingApp.Forms
       finally
       {
         _isCalculating = false;
+        if (_calculationCts != null)
+        {
+          _calculationCts.Dispose();
+          _calculationCts = null;
+        }
         if (!IsDisposed)
         {
           _miCalculate.Enabled = true;
+          _miCancel.Enabled = false;
           _nudSize.Enabled = true;
           _gridInput.ReadOnly = false;
           UseWaitCursor = false;
@@ -978,13 +1011,50 @@ namespace SortingApp.Forms
       }
     }
 
+    private void CancelCalculation(object sender, EventArgs e)
+    {
+      if (!_isCalculating || _calculationCts == null)
+        return;
+
+      _miCancel.Enabled = false;
+      _lblStatus.Text = "Отмена расчёта...";
+      try
+      {
+        _calculationCts.Cancel();
+      }
+      catch (ObjectDisposedException)
+      {
+      }
+    }
+
+    private void SlaeForm_FormClosing(
+        object sender, FormClosingEventArgs e)
+    {
+      if (_calculationCts == null)
+        return;
+
+      try
+      {
+        _calculationCts.Cancel();
+      }
+      catch (ObjectDisposedException)
+      {
+      }
+    }
+
     private static async Task<SlaeResult> SolveAsync(
-        double[,] a, double[] b, SlaeMethod method)
+        double[,] a, double[] b, SlaeMethod method,
+        CancellationToken cancellationToken)
     {
       try
       {
-        return await Task.Run(() => SlaeSolver.Solve(a, b, method))
-            .ConfigureAwait(true);
+        return await Task.Run(
+            () => SlaeSolver.Solve(a, b, method, cancellationToken),
+            cancellationToken).ConfigureAwait(true);
+      }
+      catch (OperationCanceledException)
+      {
+        throw;
       }
       catch (Exception ex)
       {

@@ -158,12 +158,27 @@ namespace SortingApp.Forms
 
       Controls.Add(card7);
 
+      // Карточка 8 — Метод покоординатного спуска
+      var card8 = CreateTaskCard(
+          "🔍 Задача 8: Метод покоординатного спуска",
+          "Минимизация функции двух переменных\n" +
+          "f(x, y) покоординатным спуском\n\n" +
+          "• Минимизация по X и Y золотым сечением\n" +
+          "• Линии уровня и траектория спуска\n" +
+          "• Примеры с квадратичными и нелинейными функциями\n" +
+          "• Таблица итераций и экспорт в CSV",
+          Color.FromArgb(190, 105, 65),
+          1305,
+          (s, e) => OpenTask(new CoordinateDescentForm()));
+
+      Controls.Add(card8);
+
       // Нижняя подпись
       var lblFooter = new Label
       {
         Text = "© 2026 · WinForms · C# · Численные методы",
         Left = 0,
-        Top = 1300,
+        Top = 1485,
         Width = ClientSize.Width - 30,
         Height = 25,
         TextAlign = ContentAlignment.MiddleCenter,

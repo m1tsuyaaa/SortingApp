@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.Globalization;
+using System.Threading;
 
 namespace SortingApp.Numeric
 {
@@ -75,7 +76,7 @@ namespace SortingApp.Numeric
         case SlaeMethod.GaussJordan:
           return "полное исключение неизвестных с выбором главного элемента: матрица приводится к единичной";
         case SlaeMethod.Cramer:
-          return "формулы Крамера x_i = det(A_i) / det(A); определители вычисляются методом Гаусса с выбором главного элемента";
+          return "формулы Крамера x_i = det(A_i) / det(A); определители вычисляются по определению перебором перестановок, поэтому время растёт как O(N!)";
         default:
           return string.Empty;
       }
@@ -129,11 +130,24 @@ namespace SortingApp.Numeric
     /// </summary>
     public static SlaeResult Solve(double[,] a, double[] b, SlaeMethod method)
     {
+      return Solve(a, b, method, CancellationToken.None);
+    }
+
+    /// <summary>
+    /// Решает систему с возможностью отмены длительного расчёта.
+    /// Отмена поддерживается в базовом методе Крамера (перебор
+    /// перестановок), который при больших N может считаться очень долго.
+    /// </summary>
+    public static SlaeResult Solve(
+        double[,] a, double[] b, SlaeMethod method,
+        CancellationToken cancellationToken)
+    {
       var watch = Stopwatch.StartNew();
       var result = new SlaeResult { Method = method };
 
       try
       {
+        cancellationToken.ThrowIfCancellationRequested();
         ValidateSystem(a, b);
         int n = a.GetLength(0);
         result.Size = n;
@@ -172,8 +186,8 @@ namespace SortingApp.Numeric
             break;
 
           case SlaeMethod.Cramer:
-            if (!SolveCramer(scaledA, rhs, out x, out detScaled,
-                    out iterations, out error))
+            if (!SolveCramer(scaledA, rhs, cancellationToken,
+                    out x, out detScaled, out iterations, out error))
               return Fail(result, error, 0);
             break;
 
@@ -203,6 +217,12 @@ namespace SortingApp.Numeric
         result.ResidualNorm = residualNorm;
         result.Success = true;
         result.ErrorMessage = null;
+      }
+      catch (OperationCanceledException)
+      {
+        // Отмена — не ошибка входных данных: пробрасываем наверх,
+        // чтобы интерфейс показал «Расчёт отменён».
+        throw;
       }
       catch (Exception ex)
       {
@@ -487,25 +507,55 @@ namespace SortingApp.Numeric
     }
 
     /// <summary>
-    /// Метод Крамера. Определители вычисляются методом Гаусса
-    /// с выбором главного элемента по столбцу.
+    /// Метод Крамера в базовом (учебном) виде:
+    /// x_i = det(A_i) / det(A), где каждый из N+1 определителей
+    /// вычисляется по определению — суммой произведений по всем N!
+    /// перестановкам столбцов. Сложность растёт факториально
+    /// (O(N!·N) на один определитель), поэтому при больших N метод
+    /// считается очень долго; расчёт можно отменить через токен.
     /// </summary>
     private static bool SolveCramer(
-        double[,] a, double[] rhs, out double[] x,
-        out double det, out int iterations, out string error)
+        double[,] a, double[] rhs, CancellationToken cancellationToken,
+        out double[] x, out double det, out int iterations, out string error)
     {
       int n = a.GetLength(0);
       x = null;
       det = 0;
-      iterations = n + 1;
+      iterations = 0;
       error = null;
 
+      cancellationToken.ThrowIfCancellationRequested();
+
       double detA;
-      if (!TryDeterminant(a, out detA) || detA == 0)
+      double detAError;
+      string determinantError;
+      if (!TryBasicDeterminant(
+          a, cancellationToken, out detA, out detAError, out determinantError))
       {
-        error = "Матрица A вырождена: определитель равен нулю " +
-            "(|det(A)| не превосходит допустимый порог после " +
-            "строковой нормировки).";
+        error = determinantError;
+        return false;
+      }
+
+      iterations = n + 1;
+
+      // Оцениваем погрешность базового суммирования по сумме модулей
+      // реально учтённых слагаемых (а не по худшей оценке N!): если
+      // |det(A)| не превосходит этой погрешности, знак и величина
+      // определителя недостоверны. Уточняем вырожденность методом Гаусса
+      // только для классификации причины отказа.
+      if (Math.Abs(detA) <= detAError)
+      {
+        double reliableDet;
+        bool nonsingular = TryDeterminant(a, out reliableDet);
+        if (!nonsingular)
+        {
+          error = "Матрица A вырождена: определитель равен нулю " +
+              "(в пределах погрешности базового вычисления определителя).";
+          return false;
+        }
+
+        error = "Матрица A близка к вырожденной: базовый метод Крамера " +
+            "не может надёжно вычислить определитель (|det(A)| слишком мал).";
         return false;
       }
 
@@ -513,8 +563,8 @@ namespace SortingApp.Numeric
 
       // Масштаб правой части не влияет на отношения определителей, но
       // после нормировки на максимум |rhs| заменённые матрицы имеют
-      // элементы порядка 1 — порог вырожденности работает корректно
-      // даже при очень малом или очень большом векторе B.
+      // элементы порядка 1 — это нужно для оценки погрешности и порога
+      // вырожденности даже при очень малом или очень большом векторе B.
       double rhsScale = 0;
       for (int i = 0; i < n; i++)
       {
@@ -535,31 +585,189 @@ namespace SortingApp.Numeric
 
       for (int col = 0; col < n; col++)
       {
+        cancellationToken.ThrowIfCancellationRequested();
+
         Array.Copy(a, replaced, a.Length);
         for (int i = 0; i < n; i++)
           replaced[i, col] = scaledRhs[i];
 
         double detCol;
-        if (!TryDeterminant(replaced, out detCol) || detCol == 0)
+        double detColError;
+        string colError;
+        if (!TryBasicDeterminant(
+            replaced, cancellationToken, out detCol, out detColError,
+            out colError))
         {
-          // Заменённая матрица может быть вырожденной и при невырожденной A:
-          // тогда соответствующий определитель равен нулю и x_i = 0.
+          x = null;
+          det = 0;
+          error = "При вычислении определителя A_" + (col + 1) +
+              ": " + colError;
+          return false;
+        }
+
+        // Заменённая матрица может быть вырожденной и при невырожденной A:
+        // тогда по формуле Крамера x_i = 0. Из-за округлений базовое
+        // суммирование даёт вместо нуля малый остаток, поэтому при
+        // недостоверном значении уточняем вырожденность заменённой
+        // матрицы методом Гаусса.
+        if (Math.Abs(detCol) <= detColError)
+        {
+          double reliableCol;
+          bool replacedNonsingular =
+              TryDeterminant(replaced, out reliableCol);
+          if (!replacedNonsingular)
+            detCol = 0;
+        }
+
+        if (detCol == 0)
+        {
           x[col] = 0;
           continue;
         }
 
-        double y = detCol / detA;
-        x[col] = y * rhsScale;
-        if (!IsFinite(x[col]))
+        double value = detCol / detA * rhsScale;
+        if (!IsFinite(value))
         {
           x = null;
           det = 0;
           error = "При вычислении по формулам Крамера получено переполнение.";
           return false;
         }
+
+        x[col] = value;
       }
 
       return true;
+    }
+
+    /// <summary>
+    /// Базовый определитель по определению: сумма N! произведений
+    /// элементов матрицы с учётом знака перестановки (формула Лейбница).
+    /// Суммирование компенсационное (Кэхэна); errorBound — оценка
+    /// абсолютной погрешности результата.
+    /// </summary>
+    private static bool TryBasicDeterminant(
+        double[,] matrix, CancellationToken cancellationToken,
+        out double determinant, out double errorBound, out string error)
+    {
+      int n = matrix.GetLength(0);
+      determinant = 0;
+      errorBound = 0;
+      error = null;
+
+      if (n <= 0)
+      {
+        error = "Определитель пустой матрицы не определён.";
+        return false;
+      }
+
+      if (n == 1)
+      {
+        double single = matrix[0, 0];
+        if (!IsFinite(single))
+        {
+          error = "Определитель содержит нечисловое значение.";
+          return false;
+        }
+
+        determinant = single;
+        errorBound = 0;
+        return true;
+      }
+
+      var permutation = new int[n];
+      var used = new bool[n];
+      double sum = 0;
+      double compensation = 0;
+      double magnitudeSum = 0;
+      double magnitudeCompensation = 0;
+      long visited = 0;
+
+      AccumulatePermutations(
+          matrix, n, 0, permutation, used, 1, cancellationToken,
+          ref visited, ref sum, ref compensation,
+          ref magnitudeSum, ref magnitudeCompensation);
+
+      if (!IsFinite(sum) || !IsFinite(magnitudeSum))
+      {
+        error = "При вычислении определителя по определению " +
+            "получено переполнение.";
+        return false;
+      }
+
+      determinant = sum;
+
+      // 64·eps покрывает округление при перемножении до N ≤ 50
+      // элементов (N·eps) и компенсационном суммировании (ещё несколько eps).
+      errorBound = 64.0 * 2.220446049250313e-16 * magnitudeSum;
+      if (!IsFinite(errorBound))
+        errorBound = double.MaxValue;
+      return true;
+    }
+
+    /// <summary>
+    /// Рекурсивный перебор перестановок столбцов. sign — знак текущей
+    /// перестановки (+1 или -1). Кроме суммы со знаком накапливается
+    /// сумма модулей слагаемых — по ней оценивается погрешность.
+    /// </summary>
+    private static void AccumulatePermutations(
+        double[,] matrix, int n, int row, int[] permutation, bool[] used,
+        int sign, CancellationToken cancellationToken,
+        ref long visited, ref double sum, ref double compensation,
+        ref double magnitudeSum, ref double magnitudeCompensation)
+    {
+      if (row == n)
+      {
+        double product = 1.0;
+        for (int i = 0; i < n; i++)
+          product *= matrix[i, permutation[i]];
+
+        double term = sign * product;
+        if (term != 0)
+        {
+          double y = term - compensation;
+          double t = sum + y;
+          compensation = (t - sum) - y;
+          sum = t;
+
+          double abs = Math.Abs(term);
+          double yAbs = abs - magnitudeCompensation;
+          double tAbs = magnitudeSum + yAbs;
+          magnitudeCompensation = (tAbs - magnitudeSum) - yAbs;
+          magnitudeSum = tAbs;
+        }
+
+        visited++;
+        if ((visited & 0x3FF) == 0)
+          cancellationToken.ThrowIfCancellationRequested();
+        return;
+      }
+
+      for (int col = 0; col < n; col++)
+      {
+        if (used[col])
+          continue;
+
+        used[col] = true;
+        permutation[row] = col;
+
+        // Число ещё не использованных столбцов левее col — это число
+        // инверсий, которое добавляет выбор col в перестановку.
+        int inversions = 0;
+        for (int c = 0; c < col; c++)
+        {
+          if (!used[c])
+            inversions++;
+        }
+
+        int nextSign = ((inversions & 1) == 0) ? sign : -sign;
+        AccumulatePermutations(
+            matrix, n, row + 1, permutation, used, nextSign,
+            cancellationToken, ref visited, ref sum, ref compensation,
+            ref magnitudeSum, ref magnitudeCompensation);
+
+        used[col] = false;
+      }
     }
 
     // ================== Определители и вспомогательные операции ==================
